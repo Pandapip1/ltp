@@ -81,7 +81,7 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 
 		kill(pid, SIGFPE);
 		waitpid(pid, &s, 0);
-		if (WEXITSTATUS(s) == PTS_PASS) {
+		if (WIFEXITED(s) && WEXITSTATUS(s) == PTS_PASS) {
 			printf("Test PASSED\n");
 			return PTS_PASS;
 		}
