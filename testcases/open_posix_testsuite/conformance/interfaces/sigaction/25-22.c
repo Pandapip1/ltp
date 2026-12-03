@@ -6,22 +6,13 @@
  * source tree.
 
   Test case for assertion #25 of the sigaction system call that verifies
-  that when the sa_sigaction signal-catching function is entered, then
+  that when the sa_handler signal-catching function is entered, then
   the signal that was caught is added to the signal mask by raising that
   signal in the signal handler and verifying that the handler is not
   reentered.
 
-  Steps:
-  1. Fork a new process
-  2. (parent) wait for child
-  3. (child) Setup a signal handler for SIGTRAP
-  4. (child) raise SIGTRAP
-  5. (child, signal handler) increment handler count
-  6. (child, signal handler) if count is 1 then raise SIGTRAP
-  7. (child, signal handler) if count is 2 then set error variable
-  8. (child) if error is set then return -1, else return 0
-  6. (parent - returning from wait) If child returned 0 then exit 0,
-     otherwise exit -1.
+  Raise SIGTRAP again from its handler and verify that the second
+  delivery happens after the first handler returns.
 */
 
 #include <signal.h>
@@ -31,35 +22,30 @@
 #include <unistd.h>
 #include "posixtest.h"
 
-static int handler_count = 0;
-static int handler_error = 0;
+static volatile sig_atomic_t inside_handler;
+static volatile sig_atomic_t handler_count;
 
 static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 {
-	static int inside_handler = 0;
+	if (inside_handler || handler_count == 2)
+		_Exit(PTS_FAIL);
 
-	printf("SIGTRAP caught\n");
-	if (inside_handler) {
-		printf("Signal caught while inside handler\n");
-		handler_error++;
-		exit(-1);
-	}
-
-	inside_handler++;
-	handler_count++;
-
-	if (handler_count == 1) {
-		printf("Raising SIGTRAP\n");
-		raise(SIGTRAP);
-		printf("Returning from raising SIGTRAP\n");
-	}
-
-	inside_handler--;
+	inside_handler = 1;
+	handler_count = handler_count + 1;
+	if (handler_count == 1 && raise(SIGTRAP) != 0)
+		_Exit(PTS_UNRESOLVED);
+	inside_handler = 0;
 }
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	if (fork() == 0) {
+	pid_t child = fork();
+
+	if (child < 0) {
+		perror("fork");
+		return PTS_UNRESOLVED;
+	}
+	if (child == 0) {
 		/* child */
 
 		struct sigaction act;
@@ -79,21 +65,24 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 			return PTS_UNRESOLVED;
 		}
 
-		if (handler_error)
-			return PTS_UNRESOLVED;
+		if (handler_count != 2)
+			return PTS_FAIL;
 
 		return PTS_PASS;
 	} else {
 		int s;
 
 		/* parent */
-		if (wait(&s) == -1) {
+		if (waitpid(child, &s, 0) == -1) {
 			perror("Unexpected error while setting up test "
 			       "pre-conditions");
 			return PTS_UNRESOLVED;
 		}
 
-		if (!WEXITSTATUS(s)) {
+		if (WIFEXITED(s) && WEXITSTATUS(s) == PTS_UNRESOLVED)
+			return PTS_UNRESOLVED;
+
+		if (WIFEXITED(s) && WEXITSTATUS(s) == PTS_PASS) {
 			printf("Test PASSED\n");
 			return PTS_PASS;
 		}

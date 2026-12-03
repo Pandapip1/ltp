@@ -17,8 +17,8 @@
              the signal mask
   4. (child) raise SIGSYS
   5. (child, signal handler) raise SIGKILL
-  5. (child) If still alive then exit -1
-  6. (parent - returning from wait) If child was killed then return success,
+  5. (child) If still alive then report failure
+  6. (parent - returning from wait) If the child died from SIGKILL then return success,
      otherwise fail.
 */
 
@@ -31,19 +31,21 @@
 
 static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 {
-	raise(SIGKILL);
-	exit(0);
+	if (raise(SIGKILL) != 0)
+		_Exit(PTS_UNRESOLVED);
+	_Exit(PTS_FAIL);
 }
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	if (fork() == 0) {
-		/* child */
+	pid_t child = fork();
 
-		/*
-		 * NOTE: This block of code will return 0 for error
-		 *       and anything else for success.
-		 */
+	if (child < 0) {
+		perror("fork");
+		return PTS_UNRESOLVED;
+	}
+	if (child == 0) {
+		/* child */
 
 		struct sigaction act;
 
@@ -54,26 +56,30 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 		if (sigaction(SIGSYS, &act, 0) == -1) {
 			perror("Unexpected error while attempting to "
 			       "setup test pre-conditions");
-			return PTS_PASS;
+			return PTS_UNRESOLVED;
 		}
 
 		if (raise(SIGSYS) == -1) {
 			perror("Unexpected error while attempting to "
 			       "setup test pre-conditions");
+			return PTS_UNRESOLVED;
 		}
 
-		return PTS_PASS;
+		return PTS_FAIL;
 	} else {
 		int s;
 
 		/* parent */
-		if (wait(&s) == -1) {
+		if (waitpid(child, &s, 0) == -1) {
 			perror("Unexpected error while setting up test "
 			       "pre-conditions");
 			return PTS_UNRESOLVED;
 		}
 
-		if (!WIFEXITED(s)) {
+		if (WIFEXITED(s) && WEXITSTATUS(s) == PTS_UNRESOLVED)
+			return PTS_UNRESOLVED;
+
+		if (WIFSIGNALED(s) && WTERMSIG(s) == SIGKILL) {
 			printf("Test PASSED\n");
 			return PTS_PASS;
 		}
