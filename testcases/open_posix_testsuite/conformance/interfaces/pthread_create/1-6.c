@@ -32,8 +32,24 @@
  */
 
 
-/* Must be included first */
+/* The Linux affinity helper needs GNU affinity interfaces. */
+#ifdef __linux__
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <sched.h>
+#endif
+
+#include <errno.h>
+#if !defined(__linux__) || (defined(CPU_ZERO) && defined(CPU_SET))
 #include "affinity.h"
+#else
+static int set_affinity_single(void)
+{
+	errno = ENOSYS;
+	return -1;
+}
+#endif
 
 #include <pthread.h>
 #include <stdio.h>
@@ -233,8 +249,21 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	pthread_attr_t attr;
 	pthread_t th;
 	struct params p;
+	long priority_scheduling;
 	int ret;
 	unsigned int i;
+
+	errno = 0;
+	priority_scheduling = sysconf(_SC_THREAD_PRIORITY_SCHEDULING);
+	if (priority_scheduling == -1 && errno == 0) {
+		printf("Thread priority scheduling is not supported\n");
+		return PTS_UNSUPPORTED;
+	}
+	if (priority_scheduling <= 0) {
+		fprintf(stderr, "sysconf(_SC_THREAD_PRIORITY_SCHEDULING): %ld (errno %d)\n",
+		        priority_scheduling, errno);
+		return PTS_UNRESOLVED;
+	}
 
 	ret = set_affinity_single();
 	if (ret) {
