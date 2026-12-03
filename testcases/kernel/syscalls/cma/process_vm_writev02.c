@@ -16,6 +16,7 @@
 #include <sys/uio.h>
 #include "tst_test.h"
 #include "lapi/syscalls.h"
+#include "cma.h"
 
 static uintptr_t *data_ptr;
 static char *str_buffsize;
@@ -23,14 +24,17 @@ static int bufsize = 100000;
 
 static void child_alloc_and_verify(int buffsize)
 {
-	char foo[buffsize];
+	char *foo;
 	int i;
 	int err;
 
+	foo = SAFE_MALLOC(buffsize);
 	tst_res(TINFO, "child 0: allocate memory");
 
 	memset(foo, 'a', buffsize);
 	*data_ptr = (uintptr_t)foo;
+
+	cma_allow_parent_ptracer();
 
 	TST_CHECKPOINT_WAKE_AND_WAIT(0);
 
@@ -43,13 +47,16 @@ static void child_alloc_and_verify(int buffsize)
 		tst_res(TFAIL, "child 0: found %d differences from expected data", err);
 	else
 		tst_res(TPASS, "child 0: read back expected data");
+
+	free(foo);
 }
 
 static void child_write(int buffsize, pid_t pid_alloc)
 {
-	char lp[buffsize];
+	char *lp;
 	struct iovec local, remote;
 
+	lp = SAFE_MALLOC(buffsize);
 	tst_res(TINFO, "child 1: write to the same memory location");
 
 	memset(lp, 'w', buffsize);
@@ -66,6 +73,8 @@ static void child_write(int buffsize, pid_t pid_alloc)
 		tst_brk(TBROK, "process_vm_writev: expected %d bytes but got %ld",
 			buffsize, TST_RET);
 	}
+
+	free(lp);
 }
 
 static void setup(void)
@@ -74,6 +83,8 @@ static void setup(void)
 
 	if (tst_parse_int(str_buffsize, &bufsize, 1, INT_MAX))
 		tst_brk(TBROK, "Invalid buffer size '%s'", str_buffsize);
+
+	cma_check_ptrace_scope();
 
 	data_ptr = SAFE_MMAP(NULL, sizeof(uintptr_t), PROT_READ | PROT_WRITE,
 			     MAP_SHARED | MAP_ANONYMOUS, -1, 0);

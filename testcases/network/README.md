@@ -6,7 +6,7 @@ It's the default configuration (if the `RHOST` environment variable is not
 defined). LTP adds `ltp_ns` network namespace and auto-configure `veth` pair
 according to LTP network environment variables.
 
-## Two Host Configuration
+## Two Hosts Configuration
 
 This setup requires the `RHOST` environment variable to be set properly and
 configured SSH access to a remote host.
@@ -17,10 +17,6 @@ link) and public key setup or login without password is required.
 SSH server needs to be configured to allow root login and use Public Key
 Authentication (`PermitRootLogin yes` and `PubkeyAuthentication yes` in
 `/etc/ssh/sshd_config`).
-
-Some of the network stress tests which hasn't been ported to network API were
-designed to be tested with `rsh` via `LTP_RSH` environment variable. Now it's
-by default used `ssh`, for details see `testcases/network/stress/README`.
 
 ## Server Services Configuration
 Tests have various external dependencies, exit with `TCONF` when not installed.
@@ -58,14 +54,16 @@ export LTPROOT="/opt/ltp"; export PATH="$LTPROOT/testcases/bin:$PATH"
 ```
 
 ## Running the tests
-The network tests are executed by running the network.sh script:
+
+To run the network testcases, use the official LTP executor kirk:
+https://github.com/linux-test-project/kirk.
+
+To pass environment variables use `--env` with list of key=value separated by `:`
 
 ```sh
-TEST_VARS ./network.sh OPTIONS
+kirk --run-suite net.features \
+     --env 'VIRT_PERF_THRESHOLD=180:LTP_NET_FEATURES_IGNORE_PERFORMANCE_FAILURE=1'
 ```
-Where
-* `TEST_VARS` - non-default network parameters
-* `OPTIONS` - test group(s), use `-h` to see available ones.
 
 Default values for all LTP network parameters are set in `testcases/lib/tst_net.sh`.
 Network stress parameters are documented in `testcases/network/stress/README`.

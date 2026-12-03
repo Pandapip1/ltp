@@ -14,6 +14,10 @@
 # define MAP_SHARED_VALIDATE 0x03
 #endif
 
+#ifndef MAP_TYPE
+# define MAP_TYPE 0x0f
+#endif
+
 #ifndef MAP_HUGETLB
 # define MAP_HUGETLB 0x40000
 #endif
@@ -89,6 +93,10 @@
 
 #ifndef MAP_DROPPABLE
 # define MAP_DROPPABLE 0x08
+#endif
+
+#ifndef MAP_32BIT
+# define MAP_32BIT 0x40
 #endif
 
 #ifndef MREMAP_DONTUNMAP

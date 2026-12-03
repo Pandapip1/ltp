@@ -115,7 +115,7 @@ extern int TST_PASS;
  * @SCALL: Tested syscall.
  * @...: A printf-like parameters.
  *
- * This macro calls the SCALL with a TEST() macro and additionaly prints pass
+ * This macro calls the SCALL with a TEST() macro and additionally prints pass
  * or fail message. Apart from TST_ERR and TST_RET set by the TEST() macro
  * TST_PASS global variable is set as well based on the outcome.
  *
@@ -258,8 +258,8 @@ extern int TST_PASS;
  * @VAL: Expected return value.
  * @...: A printf-like parameters.
  *
- * This macro calls the SCALL with a TEST() macro and additionaly prints pass
- * or fail message after comparing the returned value againts the expected
+ * This macro calls the SCALL with a TEST() macro and additionally prints pass
+ * or fail message after comparing the returned value against the expected
  * value. Apart from TST_ERR and TST_RET set by the TEST() macro TST_PASS
  * global variable is set as well based on the outcome.
  *
@@ -337,8 +337,8 @@ extern int TST_PASS;
  * @SCALL: Tested syscall.
  * @...: A printf-like parameters.
  *
- * This macro calls the SCALL with a TEST() macro and additionaly prints pass
- * or fail message after checking the return value againts zero. Apart from
+ * This macro calls the SCALL with a TEST() macro and additionally prints pass
+ * or fail message after checking the return value against zero. Apart from
  * TST_ERR and TST_RET set by the TEST() macro TST_PASS global variable is set
  * as well based on the outcome.
  *
@@ -395,7 +395,7 @@ extern int TST_PASS;
  * @SCALL: Tested syscall.
  * @...: A printf-like parameters.
  *
- * This macro calls the SCALL with a TESTPTR() macro and additionaly prints
+ * This macro calls the SCALL with a TESTPTR() macro and additionally prints
  * pass or fail message after checking the return value against (void \*)-1.
  * Apart from TST_ERR and TST_RET_PTR set by the TESTPTR() macro TST_PASS
  * global variable is set as well based on the outcome.
@@ -509,7 +509,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  * @EXP_ERR: Expected errno.
  * @...: A printf-like parameters.
  *
- * This macro calls the SCALL with a TEST() macro and additionaly prints pass
+ * This macro calls the SCALL with a TEST() macro and additionally prints pass
  * or fail message. The check passes if syscall has returned -1 and failed with
  * the specified errno.
  *
@@ -538,7 +538,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  *
  * @SCALL: Tested syscall.
  * @EXP_ERRS: Array of expected errnos.
- * @EXP_ERRS_CNT: Lenght of EXP_ERRS.
+ * @EXP_ERRS_CNT: Length of EXP_ERRS.
  * @...: A printf-like parameters.
  *
  * This is a variant of TST_EXP_FAIL() with an array of possible errors.
@@ -560,7 +560,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  *
  * @SCALL: Tested syscall.
  * @EXP_ERRS: Array of expected errnos.
- * @EXP_ERRS_CNT: Lenght of EXP_ERRS.
+ * @EXP_ERRS_CNT: Length of EXP_ERRS.
  * @...: A printf-like parameters.
  *
  * This is a variant of TST_EXP_FAIL2() with an array of possible errors.
@@ -576,7 +576,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  * @EXP_ERR: Expected errno.
  * @...: A printf-like parameters.
  *
- * This macro calls the SCALL with a TESTPTR() macro and additionaly prints
+ * This macro calls the SCALL with a TESTPTR() macro and additionally prints
  * pass or fail message after checking the return value against NULL and errno.
  *
  * Apart from TST_ERR and TST_RET_PTR set by the TESTPTR() macro TST_PASS
@@ -598,7 +598,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  *
  * @SCALL: Tested syscall.
  * @EXP_ERRS: Array of expected errnos.
- * @EXP_ERRS_CNT: Lenght of EXP_ERRS.
+ * @EXP_ERRS_CNT: Length of EXP_ERRS.
  * @...: A printf-like parameters.
  *
  * This is a variant of TST_EXP_FAIL_PTR_NULL() with an array of possible
@@ -617,7 +617,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  * @EXP_ERR: Expected errno.
  * @...: A printf-like parameters.
  *
- * This macro calls the SCALL with a TESTPTR() macro and additionaly prints
+ * This macro calls the SCALL with a TESTPTR() macro and additionally prints
  * pass or fail message after checking the return value against (void \*)-1 and
  * errno.
  *
@@ -640,7 +640,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  *
  * @SCALL: Tested syscall.
  * @EXP_ERRS: Array of expected errnos.
- * @EXP_ERRS_CNT: Lenght of EXP_ERRS.
+ * @EXP_ERRS_CNT: Length of EXP_ERRS.
  * @...: A printf-like parameters.
  *
  * This is a variant of TST_EXP_FAIL_PTR_VOID() with an array of possible
@@ -657,11 +657,11 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  * @EXP_ERR: Expected errno.
  * @...: A printf-like parameters.
  *
- * This macro calls the SCALL with a TEST() macro and additionaly prints pass
+ * This macro calls the SCALL with a TEST() macro and additionally prints pass
  * or fail message. The check passes if syscall has returned -1 and failed with
  * the specified errno.
  *
- * The SCALL is supposed to return possitive number on success e.g. pid or file
+ * The SCALL is supposed to return positive number on success e.g. pid or file
  * descriptor. For syscalls that return zero on success TST_EXP_FAIL() has to
  * be used instead.
  *
@@ -718,7 +718,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  *
  * @SCALL: Tested syscall.
  * @EXP_ERRS: Array of expected errnos.
- * @EXP_ERRS_CNT: Lenght of EXP_ERRS.
+ * @EXP_ERRS_CNT: Length of EXP_ERRS.
  * @...: A printf-like parameters.
  *
  * Unlike TST_EXP_FAIL_ARR() does not print :c:enum:`TPASS <tst_res_flags>` on
@@ -733,7 +733,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  *
  * @SCALL: Tested syscall.
  * @EXP_ERRS: Array of expected errnos.
- * @EXP_ERRS_CNT: Lenght of EXP_ERRS.
+ * @EXP_ERRS_CNT: Length of EXP_ERRS.
  * @...: A printf-like parameters.
  *
  * Unlike TST_EXP_FAIL2_ARR() does not print :c:enum:`TPASS <tst_res_flags>` on
@@ -759,33 +759,37 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
        tst_res_(__FILE__, __LINE__, (EXPR) ? TPASS : TFAIL, "Expect: "       \
                 TST_FMT_(TST_2_(dummy, ##__VA_ARGS__, #EXPR), __VA_ARGS__));
 
-#define TST_EXP_EQ_SILENT_(VAL_A, SVAL_A, VAL_B, SVAL_B, TYPE, PFS) do {       \
+#define TST_EXP_EQ_(VAL_A, SVAL_A, VAL_B, SVAL_B, TYPE, PFS, SILENT) do {      \
 	TYPE tst_tmp_a__ = VAL_A;                                              \
 	TYPE tst_tmp_b__ = VAL_B;                                              \
                                                                                \
-	TST_PASS = 0;                                                          \
+	TST_PASS = tst_tmp_a__ == tst_tmp_b__;                                 \
                                                                                \
-	if (tst_tmp_a__ != tst_tmp_b__) {                                      \
+	if (!TST_PASS) {                                                       \
 		tst_res_(__FILE__, __LINE__, TFAIL,                            \
 			SVAL_A " (" PFS ") != " SVAL_B " (" PFS ")",           \
 			tst_tmp_a__, tst_tmp_b__);                             \
-	} else {                                                               \
-		TST_PASS = 1;                                                  \
+	} else if (!(SILENT)) {                                                \
+		tst_res_(__FILE__, __LINE__, TPASS,                            \
+			SVAL_A " == " SVAL_B " (" PFS ")",                     \
+			tst_tmp_a__);                                          \
 	}                                                                      \
 } while (0)
 
-#define TST_EXP_LE_SILENT_(VAL_A, SVAL_A, VAL_B, SVAL_B, TYPE, PFS) do {       \
+#define TST_EXP_LE_(VAL_A, SVAL_A, VAL_B, SVAL_B, TYPE, PFS, SILENT) do {      \
 	TYPE tst_tmp_a__ = VAL_A;                                              \
 	TYPE tst_tmp_b__ = VAL_B;                                              \
                                                                                \
-	TST_PASS = 0;                                                          \
+	TST_PASS = tst_tmp_a__ <= tst_tmp_b__;                                 \
                                                                                \
-	if (tst_tmp_a__ > tst_tmp_b__) {                                       \
+	if (!TST_PASS) {                                                       \
 		tst_res_(__FILE__, __LINE__, TFAIL,                            \
 			SVAL_A " (" PFS ") > " SVAL_B " (" PFS ")",            \
 			tst_tmp_a__, tst_tmp_b__);                             \
-	} else {                                                               \
-		TST_PASS = 1;                                                  \
+	} else if (!(SILENT)) {                                                \
+		tst_res_(__FILE__, __LINE__, TPASS,                            \
+			SVAL_A " <= " SVAL_B " (" PFS " <= " PFS ")",          \
+			tst_tmp_a__, tst_tmp_b__);                             \
 	}                                                                      \
 } while (0)
 
@@ -797,15 +801,8 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  *
  * Reports a pass if A <= B and a fail otherwise.
  */
-#define TST_EXP_LE_LU(VAL_A, VAL_B) do {                                              \
-	TST_EXP_LE_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, unsigned long long, "%llu"); \
-									              \
-	if (TST_PASS) {                                                               \
-		tst_res_(__FILE__, __LINE__, TPASS,                                   \
-			#VAL_A " <= " #VAL_B " (%llu <= %llu)",                       \
-			(unsigned long long)VAL_A, (unsigned long long)VAL_B);        \
-	}                                                                             \
-} while (0)
+#define TST_EXP_LE_LU(VAL_A, VAL_B) \
+	TST_EXP_LE_(VAL_A, #VAL_A, VAL_B, #VAL_B, unsigned long long, "%llu", 0)
 
 /**
  * TST_EXP_LE_LU_SILENT() - Compare two unsigned long long values, silent variant.
@@ -817,7 +814,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  * success, only prints :c:enum:`TFAIL <tst_res_flags>` on failure.
  */
 #define TST_EXP_LE_LU_SILENT(VAL_A, VAL_B) \
-	TST_EXP_LE_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, unsigned long long, "%llu")
+	TST_EXP_LE_(VAL_A, #VAL_A, VAL_B, #VAL_B, unsigned long long, "%llu", 1)
 
 /**
  * TST_EXP_EQ_LI() - Compare two long long values.
@@ -827,15 +824,8 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  *
  * Reports a pass if values are equal and a fail otherwise.
  */
-#define TST_EXP_EQ_LI(VAL_A, VAL_B) do {                                       \
-	TST_EXP_EQ_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, long long, "%lli");   \
-								               \
-	if (TST_PASS) {                                                        \
-		tst_res_(__FILE__, __LINE__, TPASS,                            \
-			#VAL_A " == " #VAL_B " (%lli)",                        \
-			(long long)VAL_A);                                     \
-	}                                                                      \
-} while (0)
+#define TST_EXP_EQ_LI(VAL_A, VAL_B) \
+	TST_EXP_EQ_(VAL_A, #VAL_A, VAL_B, #VAL_B, long long, "%lli", 0)
 
 /**
  * TST_EXP_EQ_LI_SILENT() - Compare two long long values, silent variant.
@@ -847,7 +837,7 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  * success, only prints :c:enum:`TFAIL <tst_res_flags>` on failure.
  */
 #define TST_EXP_EQ_LI_SILENT(VAL_A, VAL_B) \
-	TST_EXP_EQ_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, long long, "%lli")
+	TST_EXP_EQ_(VAL_A, #VAL_A, VAL_B, #VAL_B, long long, "%lli", 1)
 
 /**
  * TST_EXP_EQ_LU() - Compare two unsigned long long values.
@@ -857,15 +847,8 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  *
  * Reports a pass if values are equal and a fail otherwise.
  */
-#define TST_EXP_EQ_LU(VAL_A, VAL_B) do {                                       \
-	TST_EXP_EQ_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, unsigned long long, "%llu"); \
-								               \
-	if (TST_PASS) {                                                        \
-		tst_res_(__FILE__, __LINE__, TPASS,                            \
-			#VAL_A " == " #VAL_B " (%llu)",                        \
-			(unsigned long long)VAL_A);                            \
-	}                                                                      \
-} while (0)
+#define TST_EXP_EQ_LU(VAL_A, VAL_B) \
+	TST_EXP_EQ_(VAL_A, #VAL_A, VAL_B, #VAL_B, unsigned long long, "%llu", 0)
 
 /**
  * TST_EXP_EQ_LU_SILENT() - Compare two unsigned long long values, silent variant.
@@ -877,67 +860,53 @@ const char *tst_errno_names(char *buf, const int *exp_errs, int exp_errs_cnt);
  * success, only prints :c:enum:`TFAIL <tst_res_flags>` on failure.
  */
 #define TST_EXP_EQ_LU_SILENT(VAL_A, VAL_B) \
-	TST_EXP_EQ_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, unsigned long long, "%llu")
+	TST_EXP_EQ_(VAL_A, #VAL_A, VAL_B, #VAL_B, unsigned long long, "%llu", 1)
 
 /**
- * TST_EXP_EQ_SZ() - Compare two unsigned size_t values.
+ * TST_EXP_EQ_SZ() - Compare two size_t values.
  *
- * @VAL_A: unsigned long long value A.
- * @VAL_B: unsigned long long value B.
+ * @VAL_A: size_t value A.
+ * @VAL_B: size_t value B.
  *
  * Reports a pass if values are equal and a fail otherwise.
  */
-#define TST_EXP_EQ_SZ(VAL_A, VAL_B) do {                                       \
-	TST_EXP_EQ_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, size_t, "%zu");       \
-								               \
-	if (TST_PASS) {                                                        \
-		tst_res_(__FILE__, __LINE__, TPASS,                            \
-			#VAL_A " == " #VAL_B " (%zu)",                         \
-			(size_t)VAL_A);                                        \
-	}                                                                      \
-} while (0)
+#define TST_EXP_EQ_SZ(VAL_A, VAL_B) \
+	TST_EXP_EQ_(VAL_A, #VAL_A, VAL_B, #VAL_B, size_t, "%zu", 0)
 
 /**
- * TST_EXP_EQ_SZ_SILENT() - Compare two unsigned size_t values, silent variant.
+ * TST_EXP_EQ_SZ_SILENT() - Compare two size_t values, silent variant.
  *
- * @VAL_A: unsigned long long value A.
- * @VAL_B: unsigned long long value B.
+ * @VAL_A: size_t value A.
+ * @VAL_B: size_t value B.
  *
  * Unlike TST_EXP_EQ_SZ() does not print :c:enum:`TPASS <tst_res_flags>` on
  * success, only prints :c:enum:`TFAIL <tst_res_flags>` on failure.
  */
 #define TST_EXP_EQ_SZ_SILENT(VAL_A, VAL_B) \
-	TST_EXP_EQ_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, size_t, "%zu")
+	TST_EXP_EQ_(VAL_A, #VAL_A, VAL_B, #VAL_B, size_t, "%zu", 1)
 
 /**
- * TST_EXP_EQ_SSZ() - Compare two unsigned ssize_t values.
+ * TST_EXP_EQ_SSZ() - Compare two ssize_t values.
  *
- * @VAL_A: unsigned long long value A.
- * @VAL_B: unsigned long long value B.
+ * @VAL_A: ssize_t value A.
+ * @VAL_B: ssize_t value B.
  *
  * Reports a pass if values are equal and a fail otherwise.
  */
-#define TST_EXP_EQ_SSZ(VAL_A, VAL_B) do {                                      \
-	TST_EXP_EQ_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, size_t, "%zi");       \
-								               \
-	if (TST_PASS) {                                                        \
-		tst_res_(__FILE__, __LINE__, TPASS,                            \
-			#VAL_A " == " #VAL_B " (%zi)",                         \
-			(ssize_t)VAL_A);                                        \
-	}                                                                      \
-} while (0)
+#define TST_EXP_EQ_SSZ(VAL_A, VAL_B) \
+	TST_EXP_EQ_(VAL_A, #VAL_A, VAL_B, #VAL_B, ssize_t, "%zi", 0)
 
 /**
- * TST_EXP_EQ_SSZ_SILENT() - Compare two unsigned ssize_t values, silent variant.
+ * TST_EXP_EQ_SSZ_SILENT() - Compare two ssize_t values, silent variant.
  *
- * @VAL_A: unsigned long long value A.
- * @VAL_B: unsigned long long value B.
+ * @VAL_A: ssize_t value A.
+ * @VAL_B: ssize_t value B.
  *
  * Unlike TST_EXP_EQ_SSZ() does not print :c:enum:`TPASS <tst_res_flags>` on
  * success, only prints :c:enum:`TFAIL <tst_res_flags>` on failure.
  */
 #define TST_EXP_EQ_SSZ_SILENT(VAL_A, VAL_B) \
-	TST_EXP_EQ_SILENT_(VAL_A, #VAL_A, VAL_B, #VAL_B, ssize_t, "%zi")
+	TST_EXP_EQ_(VAL_A, #VAL_A, VAL_B, #VAL_B, ssize_t, "%zi", 1)
 
 /**
  * TST_EXP_EQ_STR() - Compare two strings.
