@@ -32,10 +32,9 @@
 
 static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 {
-	printf("About to stop child\n");
-	raise(SIGSTOP);
-	printf("Child has continued\n");
-	exit(0);
+	if (raise(SIGSTOP) != 0)
+		_Exit(PTS_UNRESOLVED);
+	_Exit(PTS_FAIL);
 }
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
@@ -72,7 +71,10 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 			return PTS_UNRESOLVED;
 		}
 
-		if (WIFSTOPPED(s)) {
+		if (WIFEXITED(s) && WEXITSTATUS(s) == PTS_UNRESOLVED)
+			return PTS_UNRESOLVED;
+
+		if (WIFSTOPPED(s) && WSTOPSIG(s) == SIGSTOP) {
 			printf("Test PASSED\n");
 			kill(pid, SIGKILL);
 			return PTS_PASS;

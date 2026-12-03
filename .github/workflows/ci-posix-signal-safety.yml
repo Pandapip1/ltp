@@ -1,0 +1,35 @@
+name: POSIX fixture signal safety
+
+on:
+  pull_request:
+    paths:
+      - 'testcases/open_posix_testsuite/**'
+      - '.github/workflows/ci-posix-signal-safety.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  signal-safety:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 3webs-org/spicule
+          ref: beb45ea93272cb29156b35f47667e15eae0718b4
+          path: spicule
+          persist-credentials: false
+      - name: Install the checker toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 llvm-18-dev libclang-18-dev libclang-cpp18-dev
+      - name: Check POSIX interface fixture changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 testcases/open_posix_testsuite/tools/check-signal-safety.py \
+            --spicule spicule --base "$BASE" --head "$GITHUB_SHA" --jobs "$(nproc)"
