@@ -18,12 +18,9 @@
   3. (child) Setup a signal handler for SIGFPE with SA_NODEFER set
      in the sa_flags field
   4. (child) raise SIGFPE
-  5. (child, signal handler) increment handler count
-  6. (child, signal handler) if count is 1 then raise SIGFPE
-  7. (child, signal handler) if count is 1 then set error variable
-  8. (child) if error is set then return -1, else return 0
-  6. (parent - returning from wait) If child returned 0 then exit 0,
-     otherwise exit -1.
+  5. (child, signal handler) raise SIGFPE again and exit successfully
+     only if that raise reenters the handler
+  6. (parent) check that the child exited successfully
 */
 
 
@@ -34,28 +31,20 @@
 #include <unistd.h>
 #include "posixtest.h"
 
-static int handler_count = 0;
+static volatile sig_atomic_t handler_state;
 
 static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 {
-	static int inside_handler = 0;
+	if (handler_state == 1)
+		_Exit(PTS_PASS);
+	if (handler_state == 2)
+		return;
 
-	printf("SIGFPE caught\n");
-	if (inside_handler) {
-		printf("Signal caught while inside handler\n");
-		exit(0);
-	}
-
-	inside_handler++;
-	handler_count++;
-
-	if (handler_count == 1) {
-		printf("Raising SIGFPE\n");
-		raise(SIGFPE);
-		printf("Returning from raising SIGFPE\n");
-	}
-
-	inside_handler--;
+	handler_state = 1;
+	if (raise(SIGFPE) != 0)
+		_Exit(PTS_UNRESOLVED);
+	/* A deferred delivery must return without raising again. */
+	handler_state = 2;
 }
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
@@ -91,7 +80,10 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 			return PTS_UNRESOLVED;
 		}
 
-		if (!WEXITSTATUS(s)) {
+		if (WIFEXITED(s) && WEXITSTATUS(s) == PTS_UNRESOLVED)
+			return PTS_UNRESOLVED;
+
+		if (WIFEXITED(s) && WEXITSTATUS(s) == PTS_PASS) {
 			printf("Test PASSED\n");
 			return PTS_PASS;
 		}
