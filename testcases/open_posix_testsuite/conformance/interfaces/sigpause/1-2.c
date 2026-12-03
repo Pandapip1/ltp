@@ -88,34 +88,34 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	if (pthread_sigmask(SIG_BLOCK, &mask, NULL) ||
 	    sigaction(SIGTOTEST, &act, NULL) ||
 	    pthread_create(&thread, NULL, wait_for_signal, NULL)) {
-		puts("Test UNRESOLVED: could not set up the signal test");
+		printf("Test UNRESOLVED: could not set up the signal test\n");
 		return PTS_UNRESOLVED;
 	}
 
 	if (wait_at_most(&ready, READY_TIMEOUT)) {
-		puts("Test UNRESOLVED: worker did not become ready");
+		printf("Test UNRESOLVED: worker did not become ready\n");
 		return PTS_UNRESOLVED;
 	}
 	ret = wait_at_most(&completed, QUIET_INTERVAL);
 	if (!ret) {
-		puts("Test FAILED: sigpause returned before a signal was sent");
+		printf("Test FAILED: sigpause returned before a signal was sent\n");
 		return PTS_FAIL;
 	}
 	if (ret != ETIMEDOUT || pthread_kill(thread, SIGTOTEST)) {
-		puts("Test UNRESOLVED: could not send the signal");
+		printf("Test UNRESOLVED: could not send the signal\n");
 		return PTS_UNRESOLVED;
 	}
 	ret = wait_at_most(&completed, DELIVERY_TIMEOUT);
 	if (ret) {
 		if (ret == ETIMEDOUT) {
-			puts("Test FAILED: sigpause did not return after the signal was sent");
+			printf("Test FAILED: sigpause did not return after the signal was sent\n");
 			return PTS_FAIL;
 		}
-		puts("Test UNRESOLVED: could not wait for sigpause to return");
+		printf("Test UNRESOLVED: could not wait for sigpause to return\n");
 		return PTS_UNRESOLVED;
 	}
 	if (pthread_join(thread, NULL)) {
-		puts("Test UNRESOLVED: could not join the worker");
+		printf("Test UNRESOLVED: could not join the worker\n");
 		return PTS_UNRESOLVED;
 	}
 
@@ -125,6 +125,6 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 		return PTS_FAIL;
 	}
 
-	puts("Test PASSED");
+	printf("Test PASSED\n");
 	return PTS_PASS;
 }
