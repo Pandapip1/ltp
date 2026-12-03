@@ -127,9 +127,8 @@ static void sighdl1(int sig)
 {
 	(void) sig;
 #ifdef WITH_SYNCHRO
-	if (sem_post(&semsig1)) {
-		UNRESOLVED(errno, "Sem_post in signal handler 1");
-	}
+	if (sem_post(&semsig1))
+		_Exit(PTS_UNRESOLVED);
 #endif
 }
 
@@ -138,9 +137,8 @@ static void sighdl2(int sig)
 {
 	(void) sig;
 #ifdef WITH_SYNCHRO
-	if (sem_post(&semsig2)) {
-		UNRESOLVED(errno, "Sem_post in signal handler 2");
-	}
+	if (sem_post(&semsig2))
+		_Exit(PTS_UNRESOLVED);
 #endif
 }
 
