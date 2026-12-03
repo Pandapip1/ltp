@@ -231,7 +231,10 @@ def main():
                     or (case in old_cases and depends_on_shared(base_dir, case)))
 
         def analyze(directory, case):
-            output = compile_source(suite_flags(directory) + plugin_flags, case, directory)
+            output = compile_source(
+                [*suite_flags(directory), *plugin_flags, "-Werror=thread-safety"],
+                case, directory,
+            )
             return collect(output, checker["DIAGNOSTIC"], directory)
 
         def check(case):
