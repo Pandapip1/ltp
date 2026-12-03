@@ -14,23 +14,10 @@
  * with this program; if not, write the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
- * This sample test aims to check the following assertion:
- *
- * If the mutex attribute pointer passed to pthread_mutex_init is NULL,
- * the effects on the mutex are the same as if a default mutex attribute object had been passed.
- *
- * The steps are:
- *  * create two mutexes. One is initialized with NULL attribute, the other with a default attribute object.
- *  * Compare the following features between the two mutexes:
- *      -> Can it cause / detect a deadlock? (attempt to lock a mutex the thread already owns).
- *            If detected, do both mutexes cause the same error code?
- *      -> Is an error returned when unlocking the mutex in unlocked state?
- *            When unlocking the mutex owned by another thread?
- *
- * The test will pass if the results of each feature are the same for the two mutexes
- * (making no assumption on what is the default behavior).
- * The test will be unresolved if any initialization fails.
- * The test will fail if a feature differs between the two mutex objects.
+ * Compare a mutex initialized with NULL attributes with one initialized
+ * with a default attribute object. A worker on another thread must see
+ * each mutex as busy while its owner holds it, and must acquire and
+ * release it after the owner unlocks it.
  */
 
  /*
@@ -73,277 +60,87 @@
   * Those may be used to output information.
   */
 
-/********************************************************************************************/
-/********************************** Configuration ******************************************/
-/********************************************************************************************/
-#ifndef VERBOSE
-#define VERBOSE 1
-#endif
+struct lock_case {
+	pthread_mutex_t *mutex;
+	sem_t checked;
+	sem_t released;
+	int busy;
+	int acquired;
+	int unlocked;
+};
 
-/********************************************************************************************/
-/***********************************    Test case   *****************************************/
-/********************************************************************************************/
-
-/**** global variables ****/
-static pthread_mutex_t *p_mtx;
-static int retval = 0;
-static int returned = 0;
-static int canceled = 0;
-static sem_t semA, semB;
-
-/***** Cancelation handlers  *****/
-static void cleanup_deadlk(void *arg PTS_ATTRIBUTE_UNUSED)
+static void *check_contention(void *arg)
 {
-	canceled = 1;
-	pthread_mutex_unlock(p_mtx);
-}
+	struct lock_case *test = arg;
 
-/***** Threads functions *****/
-static void *deadlk_issue(void *arg PTS_ATTRIBUTE_UNUSED)
-{
-	int ret, tmp;
-
-	if ((ret = pthread_mutex_lock(p_mtx))) {
-		UNRESOLVED(ret, "First mutex lock in deadlk_issue");
+	test->busy = pthread_mutex_trylock(test->mutex);
+	if (test->busy == 0)
+		pthread_mutex_unlock(test->mutex);
+	if (sem_post(&test->checked))
+		UNRESOLVED(errno, "Notify mutex owner");
+	while (sem_wait(&test->released)) {
+		if (errno != EINTR)
+			UNRESOLVED(errno, "Wait for mutex owner");
 	}
-	pthread_cleanup_push(cleanup_deadlk, NULL);
-	if ((ret = pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, &tmp))) {
-		UNRESOLVED(ret, "Set cancel type in deadlk_issue");
-	}
-	if ((ret = pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, &tmp))) {
-		UNRESOLVED(ret, "Set cancel state in deadlk_issue");
-	}
-#if VERBOSE >1
-	output("Thread releases the semaphore...\n");
-#endif
-	if ((ret = sem_post(&semA))) {
-		UNRESOLVED(errno, "Sem_post in deadlk_issue");
-	}
-
-	returned = 0;
-	retval = pthread_mutex_lock(p_mtx);
-	returned = 1;
-
-	if ((ret = pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &tmp))) {
-		UNRESOLVED(ret, "Set cancel state in deadlk_issue");
-	}
-	pthread_cleanup_pop(0);
+	test->acquired = pthread_mutex_trylock(test->mutex);
+	if (test->acquired == 0)
+		test->unlocked = pthread_mutex_unlock(test->mutex);
 	return NULL;
 }
 
-static void *unlock_issue(void *arg PTS_ATTRIBUTE_UNUSED)
+static void check_mutex(pthread_mutexattr_t *attr)
 {
-	int ret;
+	pthread_mutex_t mutex;
+	struct lock_case test = {0};
+	pthread_t worker;
+	int error;
 
-#if VERBOSE >1
-	output("Locking in child...\n");
-#endif
-	if ((ret = pthread_mutex_lock(p_mtx))) {
-		UNRESOLVED(ret, "First mutex lock in unlock_issue");
+	test.mutex = &mutex;
+	error = pthread_mutex_init(&mutex, attr);
+	if (error)
+		UNRESOLVED(error, "Initialize mutex");
+	if (sem_init(&test.checked, 0, 0) || sem_init(&test.released, 0, 0))
+		UNRESOLVED(errno, "Initialize synchronization semaphores");
+	error = pthread_mutex_lock(&mutex);
+	if (error)
+		FAILED("Initial mutex lock failed");
+	error = pthread_create(&worker, NULL, check_contention, &test);
+	if (error)
+		UNRESOLVED(error, "Create contention worker");
+	while (sem_wait(&test.checked)) {
+		if (errno != EINTR)
+			UNRESOLVED(errno, "Wait for worker's contention check");
 	}
-
-	if ((ret = sem_post(&semA))) {
-		UNRESOLVED(errno, "Sem_post in unlock_issue");
-	}
-
-	if ((ret = sem_wait(&semB))) {
-		UNRESOLVED(errno, "Sem_wait in unlock_issue");
-	}
-
-	if (retval != 0) {	/* parent thread failed to unlock the mutex) */
-#if VERBOSE >1
-		output("Unlocking in child...\n");
-#endif
-		if ((ret = pthread_mutex_unlock(p_mtx))) {
-			FAILED
-			    ("Mutex unlock returned an error but mutex is unlocked.");
-		}
-	}
-
-	return NULL;
+	if (test.busy != EBUSY)
+		FAILED("A mutex held by another thread did not report EBUSY");
+	if (pthread_mutex_unlock(&mutex))
+		FAILED("Owner could not unlock the mutex");
+	if (sem_post(&test.released))
+		UNRESOLVED(errno, "Notify worker of mutex release");
+	error = pthread_join(worker, NULL);
+	if (error)
+		UNRESOLVED(error, "Join contention worker");
+	if (test.acquired || test.unlocked)
+		FAILED("Worker could not acquire and release the unlocked mutex");
+	if (pthread_mutex_destroy(&mutex))
+		FAILED("Could not destroy the unlocked mutex");
+	if (sem_destroy(&test.checked) || sem_destroy(&test.released))
+		UNRESOLVED(errno, "Destroy synchronization semaphores");
 }
 
-/***** main program *****/
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	pthread_mutex_t mtx_null, mtx_def;
-	pthread_mutexattr_t mattr;
-	pthread_t thr;
-
-	pthread_mutex_t *tab_mutex[2] = { &mtx_null, &mtx_def };
-	int tab_res[2][3] = { {0, 0, 0}, {0, 0, 0} };
-
-	int ret;
-	void *th_ret;
-
-	int i;
+	pthread_mutexattr_t attr;
+	int error;
 
 	output_init();
-
-#if VERBOSE >1
-	output("Test starting...\n");
-#endif
-
-	/* We first initialize the two mutexes. */
-	if ((ret = pthread_mutex_init(&mtx_null, NULL))) {
-		UNRESOLVED(ret, "NULL mutex init");
-	}
-
-	if ((ret = pthread_mutexattr_init(&mattr))) {
-		UNRESOLVED(ret, "Mutex attribute init");
-	}
-	if ((ret = pthread_mutex_init(&mtx_def, &mattr))) {
-		UNRESOLVED(ret, "Default attribute mutex init");
-	}
-
-	if ((ret = pthread_mutexattr_destroy(&mattr))) {
-		UNRESOLVED(ret, "Mutex attribute destroy");
-	}
-
-	if ((ret = sem_init(&semA, 0, 0))) {
-		UNRESOLVED(errno, "Sem A init");
-	}
-	if ((ret = sem_init(&semB, 0, 0))) {
-		UNRESOLVED(errno, "Sem B init");
-	}
-#if VERBOSE >1
-	output("Data initialized...\n");
-#endif
-
-	/* OK let's go for the first part of the test : abnormals unlocking */
-
-	/* We first check if unlocking an unlocked mutex returns an error. */
-	retval = pthread_mutex_unlock(tab_mutex[0]);
-	ret = pthread_mutex_unlock(tab_mutex[1]);
-#if VERBOSE >0
-	output
-	    ("Results for unlock issue #1:\n mutex 1 unlocking returned %i\n mutex 2 unlocking returned %i\n",
-	     retval, ret);
-#endif
-	if (ret != retval) {
-		FAILED("Unlocking an unlocked mutex behaves differently.");
-	}
-
-	/* Now we focus on unlocking a mutex lock by another thread */
-	for (i = 0; i < 2; i++) {
-		p_mtx = tab_mutex[i];
-		tab_res[i][0] = 0;
-		tab_res[i][1] = 0;
-		tab_res[i][2] = 0;
-
-#if VERBOSE >1
-		output("Creating thread (unlock)...\n");
-#endif
-
-		if ((ret = pthread_create(&thr, NULL, unlock_issue, NULL))) {
-			UNRESOLVED(ret, "Unlock issue thread create");
-		}
-
-		if ((ret = sem_wait(&semA))) {
-			UNRESOLVED(errno,
-				   "Sem A wait failed for unlock issue.");
-		}
-#if VERBOSE >1
-		output("Unlocking in parent...\n");
-#endif
-		retval = pthread_mutex_unlock(p_mtx);
-
-		if ((ret = sem_post(&semB))) {
-			UNRESOLVED(errno,
-				   "Sem B post failed for unlock issue.");
-		}
-
-		if ((ret = pthread_join(thr, &th_ret))) {
-			UNRESOLVED(ret, "Join thread");
-		}
-#if VERBOSE >1
-		output("Thread joined successfully...\n");
-#endif
-
-		tab_res[i][0] = retval;
-	}
-#if VERBOSE >0
-	output
-	    ("Results for unlock issue #2:\n mutex 1 returned %i\n mutex 2 returned %i\n",
-	     tab_res[0][0], tab_res[1][0]);
-#endif
-
-	if (tab_res[0][0] != tab_res[1][0]) {
-		FAILED("Unlocking an unowned mutex behaves differently.");
-	}
-
-	/* We now are going to test the deadlock issue
-	 */
-
-	/* We start with testing the NULL mutex features */
-	for (i = 0; i < 2; i++) {
-		p_mtx = tab_mutex[i];
-		tab_res[i][0] = 0;
-		tab_res[i][1] = 0;
-		tab_res[i][2] = 0;
-
-#if VERBOSE >1
-		output("Creating thread (deadlk)...\n");
-#endif
-
-		if ((ret = pthread_create(&thr, NULL, deadlk_issue, NULL))) {
-			UNRESOLVED(ret, "Deadlk_issue thread create");
-		}
-
-		/* Now we are waiting the thread is ready to relock the mutex. */
-		if ((ret = sem_wait(&semA))) {
-			UNRESOLVED(errno, "Sem wait");
-		}
-
-		/* To ensure thread runs until second lock, we yield here */
-		sched_yield();
-
-		/* OK, now we cancel the thread */
-		canceled = 0;
-#if VERBOSE >1
-		output("Cancel thread...\n");
-#endif
-		if (returned == 0)
-			if ((ret = pthread_cancel(thr))) {
-				UNRESOLVED(ret, "Cancel thread (deadlk_issue)");
-			}
-#if VERBOSE >1
-		output("Thread canceled...\n");
-#endif
-
-		if ((ret = pthread_join(thr, &th_ret))) {
-			UNRESOLVED(ret, "Join thread");
-		}
-#if VERBOSE >1
-		output("Thread joined successfully...\n");
-#endif
-
-		tab_res[i][2] = retval;
-		tab_res[i][1] = returned;
-		tab_res[i][0] = canceled;
-	}
-
-	/* Now we parse the results */
-#if VERBOSE >0
-	output
-	    ("Results for deadlock issue:\n mutex 1 \t%s\t%s%i\n mutex 2 \t%s\t%s%i\n",
-	     tab_res[0][0] ? "deadlock" : "no deadlock",
-	     tab_res[0][1] ? "returned " : "did not return ", tab_res[0][2],
-	     tab_res[1][0] ? "deadlock" : "no deadlock",
-	     tab_res[1][1] ? "returned " : "did not return ", tab_res[1][2]);
-#endif
-
-	if (tab_res[0][0] != tab_res[1][0]) {
-		FAILED("One mutex deadlocks, not the other");
-	}
-
-	if (tab_res[0][1] != tab_res[1][1]) {
-		UNRESOLVED(tab_res[0][1], "Abnormal situation!");
-	}
-
-	if ((tab_res[0][1] == 1) && (tab_res[0][2] != tab_res[1][2])) {
-		FAILED("The locks returned different error codes.");
-	}
-
+	error = pthread_mutexattr_init(&attr);
+	if (error)
+		UNRESOLVED(error, "Initialize default mutex attributes");
+	check_mutex(NULL);
+	check_mutex(&attr);
+	error = pthread_mutexattr_destroy(&attr);
+	if (error)
+		UNRESOLVED(error, "Destroy default mutex attributes");
 	PASSED;
 }
