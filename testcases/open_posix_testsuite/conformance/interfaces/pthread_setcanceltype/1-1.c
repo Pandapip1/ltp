@@ -12,114 +12,89 @@
  *
  * Test when a thread is PTHREAD_CANCEL_ASYNCHRONOUS
  *
- * STEPS:
- * 1. Setup a mutex and lock it in test_main()
- * 2. Create a thread.
- * 3. In the thread function, set the type to PTHREAD_CANCEL_ASYNCHRONOUS
- * 4. Setup a cleanup handler for the thread.
- * 5. Make the thread block on the locked mutex
- * 6. Send out a thread cancel request to the new thread
- * 7. If the cancel request was honored immediately and correctly, the
- *    cleanup handler would have been executed, and the test will pass.
- * 8. If not, test_main will wait for 10 seconds before it  unlocks the mutex,
- *    and the thread will exit, failing the test.
+ * Register a cleanup handler and announce that cancellation is ready.
+ * Enable asynchronous cancellation and run without cancellation points.
+ * The join must report cancellation and the cleanup handler must run.
  */
 
-#include <pthread.h>
-#include <stdio.h>
 #include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include "posixtest.h"
 
-#define INTHREAD 0		/* Control going to or is already for Thread */
-#define INMAIN 1		/* Control going to or is already for Main */
-#define TIMEOUT 10		/* Time out time in seconds */
+#define TIMEOUT 10
 
-static int sem1;			/* Manual semaphore */
-static int cleanup_flag;		/* Flag to indicate the thread's cleanup handler was called */
-static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;	/* Mutex */
+static sem_t ready;
+static int setup_error;
+static int cleanup_called;
 
-/* Cleanup function that the thread executes when it is canceled.  So if
- * cleanup_flag is 1, it means that the thread was canceled. */
-static void a_cleanup_func()
+static void cleanup(void *arg PTS_ATTRIBUTE_UNUSED)
 {
-	cleanup_flag = 1;
-	return;
+	cleanup_called = 1;
 }
 
-/* Function that the thread executes upon its creation */
-static void *a_thread_func()
+static void timed_out(int signo PTS_ATTRIBUTE_UNUSED)
 {
-	pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
-	pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
+	_Exit(PTS_FAIL);
+}
 
-	pthread_cleanup_push(a_cleanup_func, NULL);
+static void *worker(void *arg PTS_ATTRIBUTE_UNUSED)
+{
+	volatile unsigned progress = 0;
 
-	/* Indicate to test_main() that the thread has been created. */
-	sem1 = INMAIN;
+	setup_error = pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+	if (!setup_error)
+		setup_error = pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS,
+						   NULL);
 
-	/* Lock the mutex. It should have already been locked in test_main,
-	 * so the thread should block. */
-	if (pthread_mutex_lock(&mutex) != 0) {
-		perror("Error in pthread_mutex_lock()\n");
-		pthread_exit((void *)PTS_UNRESOLVED);
-		return (void *)PTS_UNRESOLVED;
+	pthread_cleanup_push(cleanup, NULL);
+	if (sem_post(&ready) == 0 && !setup_error &&
+	    pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL) == 0) {
+		for (;;)
+			progress++;
 	}
-
-	/* Shouldn't get here if the cancel request was honored immediately
-	 * like it should have been. */
-	cleanup_flag = -1;
 	pthread_cleanup_pop(0);
-	pthread_exit(0);
-	return NULL;
+	return (void *)PTS_UNRESOLVED;
 }
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	pthread_t new_th;
-	int i = 0;
+	pthread_t thread;
+	void *result;
+	int rc;
 
-	/* Initializing values */
-	sem1 = INTHREAD;
-	cleanup_flag = 0;
-
-	/* Lock the mutex */
-	if (pthread_mutex_lock(&mutex) != 0) {
-		perror("Error in pthread_mutex_lock()\n");
+	if (sem_init(&ready, 0, 0) != 0) {
+		perror("sem_init");
+		return PTS_UNRESOLVED;
+	}
+	if (pthread_create(&thread, NULL, worker, NULL) != 0) {
+		fprintf(stderr, "pthread_create failed\n");
 		return PTS_UNRESOLVED;
 	}
 
-	/* Create a new thread. */
-	if (pthread_create(&new_th, NULL, a_thread_func, NULL) != 0) {
-		perror("Error creating thread\n");
+	if (signal(SIGALRM, timed_out) == SIG_ERR)
+		return PTS_UNRESOLVED;
+	alarm(TIMEOUT);
+	do {
+		rc = sem_wait(&ready);
+	} while (rc != 0 && errno == EINTR);
+	if (rc != 0 || setup_error) {
+		fprintf(stderr, "Worker setup failed\n");
+		return PTS_UNRESOLVED;
+	}
+	if (pthread_cancel(thread) != 0 || pthread_join(thread, &result) != 0) {
+		fprintf(stderr, "Could not cancel and join worker\n");
 		return PTS_UNRESOLVED;
 	}
 
-	/* Make sure thread is created before we cancel it. (wait for
-	 * a_thread_func() to set sem1=INMAIN.) */
-	while (sem1 == INTHREAD)
-		sleep(1);
-
-	/* Send cancel request to the thread.  */
-	if (pthread_cancel(new_th) != 0) {
-		perror("Test FAILED: Error in pthread_cancel()\n");
-		return PTS_UNRESOLVED;
-	}
-	/* Wait for the thread to either cancel immediately (as it should do) and call it's
-	 * cleanup handler, or for TIMEOUT(10) seconds if the cancel request was not honored
-	 * immediately. */
-	while ((cleanup_flag == 0) && (i != TIMEOUT)) {
-		sleep(1);
-		i++;
-	}
-
-	/* Unlock the mutex */
-	pthread_mutex_unlock(&mutex);
-
-	/* This means that the cleanup function wasn't called, so the cancel
-	 * request was not honord immediately like it should have been. */
-	if (cleanup_flag <= 0) {
-		printf("Test FAILED: Cancel request timed out\n");
+	alarm(0);
+	sem_destroy(&ready);
+	if (result != PTHREAD_CANCELED || !cleanup_called) {
+		printf("Test FAILED: Worker was not canceled and cleaned up\n");
 		return PTS_FAIL;
 	}
 
