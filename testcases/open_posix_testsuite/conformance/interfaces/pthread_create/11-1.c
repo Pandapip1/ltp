@@ -25,6 +25,7 @@
 #include <signal.h>
 #include <sys/time.h>
 #include "posixtest.h"
+#include "thread_cputime.h"
 
 static void *a_thread_func()
 {
@@ -54,19 +55,14 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	int ret;
 	struct itimerval it = {.it_value = {.tv_sec = 0, .tv_usec = 100000}};
 
-#if _POSIX_THREAD_CPUTIME == -1
-	printf("_POSIX_THREAD_CPUTIME not supported\n");
-	return PTS_UNSUPPORTED;
-#endif
 	pthread_t new_th;
+	int capability = pts_check_thread_cputime();
 
-	if (sysconf(_SC_THREAD_CPUTIME) == -1) {
-		printf("_POSIX_THREAD_CPUTIME not supported\n");
-		return PTS_UNSUPPORTED;
-	}
+	if (capability != PTS_PASS)
+		return capability;
 
 	/* Let's do some work in the main thread so that it's cputime > 0 */
-	if (signal(SIGVTALRM, alarm_handler)) {
+	if (signal(SIGVTALRM, alarm_handler) == SIG_ERR) {
 		perror("signal()");
 		return PTS_UNRESOLVED;
 	}

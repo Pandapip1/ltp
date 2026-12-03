@@ -16,12 +16,13 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include "posixtest.h"
+#include "thread_cputime.h"
 
 #define SIGTOTEST SIGALRM
 #define TIMERSEC 2
 #define ACCEPTABLEDELTA 1
 
-static volatile int caught_signal;
+static volatile sig_atomic_t caught_signal;
 
 static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 {
@@ -30,22 +31,15 @@ static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-#if _POSIX_THREAD_CPUTIME == -1
-	printf("_POSIX_THREAD_CPUTIME not defined\n");
-	return PTS_UNSUPPORTED;
-#else
 	struct sigevent ev;
 	struct sigaction act;
 	timer_t tid;
 	struct itimerspec its;
 	struct timespec ts_start, ts_end;
-	int rc;
+	int capability = pts_check_thread_cputime();
 
-	rc = sysconf(_SC_THREAD_CPUTIME);
-	if (rc == -1) {
-		printf("_SC_THREAD_CPUTIME unsupported\n");
-		return PTS_UNSUPPORTED;
-	}
+	if (capability != PTS_PASS)
+		return capability;
 
 	ev.sigev_notify = SIGEV_SIGNAL;
 	ev.sigev_signo = SIGTOTEST;
@@ -104,5 +98,4 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	       (int)ts_end.tv_sec, (int)ts_start.tv_sec,
 	       TIMERSEC + ACCEPTABLEDELTA);
 	return PTS_FAIL;
-#endif
 }
