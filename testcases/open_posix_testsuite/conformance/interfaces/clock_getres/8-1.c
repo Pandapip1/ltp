@@ -13,17 +13,17 @@
 #include <stdio.h>
 #include <time.h>
 #include "posixtest.h"
+#include "thread_cputime.h"
 
 #define LARGENUM 100000
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-#if _POSIX_THREAD_CPUTIME != -1
 	struct timespec res;
 
-	if (sysconf(_SC_THREAD_CPUTIME) == -1) {
-		printf("_POSIX_THREAD_CPUTIME not supported\n");
-		return PTS_UNSUPPORTED;
-	}
+	int capability = pts_check_thread_cputime();
+
+	if (capability != PTS_PASS)
+		return capability;
 
 	/* Initialize res to a number much larger than the resolution
 	 * could possibly be
@@ -47,8 +47,4 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 
 	printf("Test FAILED\n");
 	return PTS_FAIL;
-#else
-	printf("_POSIX_THREAD_CPUTIME not supported\n");
-	return PTS_UNSUPPORTED;
-#endif
 }
