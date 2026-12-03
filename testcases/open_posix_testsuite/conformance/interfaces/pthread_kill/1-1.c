@@ -23,6 +23,7 @@
 #include "posixtest.h"
 
 #define SIGTOTEST SIGABRT
+#define WATCHDOG_MESSAGE "Test FAILED: Watchdog expired before signal delivery completed\n"
 
 static sem_t start;
 static volatile sig_atomic_t handled;
@@ -34,6 +35,7 @@ static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 
 static void timed_out(int signo PTS_ATTRIBUTE_UNUSED)
 {
+	(void)write(STDERR_FILENO, WATCHDOG_MESSAGE, sizeof WATCHDOG_MESSAGE - 1);
 	_Exit(PTS_FAIL);
 }
 
