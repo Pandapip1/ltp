@@ -6,145 +6,103 @@
  * source tree.
  */
 
-/*
- * Test that if the message queue is full and O_NONBLOCK is not set,
- * mq_timedsend() will block until it is interrupted by a signal.
- *
- * Have a child send signals until it starts to block.  At that point, have
- * the parent send a signal to the child.  Test passes if send was interrupted
- * by the signal.
- */
+/* A timed send to a full blocking queue must report EINTR when signaled. */
 
-#include <stdio.h>
-#include <mqueue.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#include <string.h>
-#include <stdlib.h>
-#include <stdint.h>
-#include <signal.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <mqueue.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
 #include "posixtest.h"
-#include "timespec.h"
 
-#define NAMESIZE 50
-#define MSGSTR "0123456789"
-#define BUFFER 40
-#define MAXMSG 5
-
-#define CHILDPASS 1
-#define CHILDFAIL 0
-
-static char gqname[NAMESIZE];
-static mqd_t gqueue;
-
-/*
- * This handler is just used to catch the signal and stop sleep (so the
- * parent knows the child is still busy sending signals).
- */
-static void justreturn_handler(int signo PTS_ATTRIBUTE_UNUSED)
+static void handle_signal(int signo PTS_ATTRIBUTE_UNUSED)
 {
-	return;
 }
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	int pid;
-	const char *msgptr = MSGSTR;
-	struct mq_attr attr;
-	struct sigaction act;
+	char name[50], ready;
+	struct mq_attr attr = {.mq_maxmsg = 1, .mq_msgsize = 1};
+	struct sigaction action = {.sa_handler = handle_signal};
+	const struct timespec interval = {0, 20000000};
+	int syncfd[2], status, result = PTS_UNRESOLVED;
+	pid_t child, waited;
+	mqd_t queue;
 
-	sprintf(gqname, "/mq_timedsend_5-2_%d", getpid());
-
-	attr.mq_msgsize = BUFFER;
-	attr.mq_maxmsg = MAXMSG;
-	gqueue = mq_open(gqname, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR, &attr);
-	if (gqueue == (mqd_t) - 1) {
-		perror("mq_open() did not return success");
+	snprintf(name, sizeof(name), "/mq_timedsend_5-2_%ld", (long)getpid());
+	queue = mq_open(name, O_CREAT | O_EXCL | O_RDWR, 0600, &attr);
+	if (queue == (mqd_t)-1) {
+		perror("mq_open");
 		return PTS_UNRESOLVED;
 	}
+	sigemptyset(&action.sa_mask);
+	if (mq_send(queue, "a", 1, 0) || sigaction(SIGABRT, &action, NULL) ||
+	    pipe(syncfd)) {
+		perror("prepare full queue and ready pipe");
+		goto cleanup;
+	}
+	child = fork();
+	if (child == 0) {
+		struct timespec deadline;
 
-	/* parent and child use justreturn_handler to just return out of
-	 * situations -- parent uses to stop it's sleep and wait again for
-	 * the child; child uses to stop its mq_timedsend
-	 */
-	act.sa_handler = justreturn_handler;
-	act.sa_flags = 0;
-	sigemptyset(&act.sa_mask);
-	sigaction(SIGABRT, &act, 0);
+		close(syncfd[0]);
+		if (clock_gettime(CLOCK_REALTIME, &deadline) ||
+		    write(syncfd[1], "r", 1) != 1)
+			_exit(PTS_UNRESOLVED);
+		close(syncfd[1]);
+		deadline.tv_sec += 10;
+		if (mq_timedsend(queue, "b", 1, 0, &deadline) == -1 &&
+		    errno == EINTR)
+			_exit(PTS_PASS);
+		_exit(PTS_FAIL);
+	}
+	close(syncfd[1]);
+	if (child < 0) {
+		perror("fork");
+		close(syncfd[0]);
+		goto cleanup;
+	}
+	{
+		struct pollfd pfd = {.fd = syncfd[0], .events = POLLIN};
+		int is_ready = poll(&pfd, 1, 10000) == 1 &&
+			read(syncfd[0], &ready, 1) == 1;
 
-	if ((pid = fork()) == 0) {
-		/* child here */
-		int i;
-		struct timespec ts;
-		/* set up timeout to be as long as possible */
-		ts.tv_sec = TIME_T_MAX;
-		ts.tv_nsec = 0;
-
-		sleep(1);	// give parent time to set up handler
-		for (i = 0; i < MAXMSG + 1; i++) {
-			if (mq_timedsend(gqueue, msgptr,
-					 strlen(msgptr), 1, &ts) == -1) {
-				if (errno == EINTR) {
-					printf
-					    ("mq_timedsend interrupted by signal\n");
-					return CHILDPASS;
-				} else {
-					printf
-					    ("mq_timedsend not interrupted by signal\n");
-					return CHILDFAIL;
-				}
-			}
-			/* send signal to parent each time message is sent */
-			kill(getppid(), SIGABRT);
+		close(syncfd[0]);
+		if (!is_ready) {
+			printf("Child did not reach the send attempt\n");
+			goto reap;
 		}
-
-		printf("Child never blocked\n");
-		return CHILDFAIL;
-	} else {
-		/* parent here */
-		int j, k, blocking = 0;
-
-		for (j = 0; j < MAXMSG + 1; j++) {
-			if (sleep(3) == 0) {
-				/* If sleep finished, child is probably blocking */
-				blocking = 1;	//set blocking flag
-				kill(pid, SIGABRT);	//signal child
-				break;
-			}
-		}
-
-		if (blocking != 1) {
-			printf("Signal never blocked\n");
-			kill(pid, SIGKILL);	//kill child if not gone
-			mq_close(gqueue);
-			mq_unlink(gqname);
-			return PTS_UNRESOLVED;
-		}
-		mq_close(gqueue);
-		if (mq_unlink(gqname) != 0) {
-			perror("mq_unlink()");
-			kill(pid, SIGKILL);	//kill child if not gone
-			return PTS_UNRESOLVED;
-		}
-
-		if (wait(&k) == -1) {
-			perror("Error waiting for child to exit\n");
-			kill(pid, SIGKILL);	//kill child if not gone
-			return PTS_UNRESOLVED;
-		}
-
-		if (!WIFEXITED(k) || !WEXITSTATUS(k)) {
-			printf("Test FAILED\n");
-			return PTS_FAIL;
-		}
-
-		printf("Test PASSED\n");
-		return PTS_PASS;
 	}
 
-	return PTS_UNRESOLVED;
+	/* The ready byte precedes the send. Repeat the signal so a delivery
+	 * during that short interval cannot leave the child waiting. */
+	for (int i = 0; i < 500; i++) {
+		waited = waitpid(child, &status, WNOHANG);
+		if (waited == child) {
+			result = WIFEXITED(status) ? WEXITSTATUS(status) : PTS_FAIL;
+			goto cleanup;
+		}
+		if (waited < 0 && errno != EINTR)
+			goto reap;
+		if (kill(child, SIGABRT) == -1 && errno != ESRCH)
+			goto reap;
+		nanosleep(&interval, NULL);
+	}
+	printf("Child did not report interruption of mq_timedsend\n");
+	result = PTS_FAIL;
+reap:
+	kill(child, SIGKILL);
+	while (waitpid(child, &status, 0) == -1 && errno == EINTR)
+		;
+cleanup:
+	mq_close(queue);
+	mq_unlink(name);
+	if (result == PTS_PASS)
+		printf("Test PASSED\n");
+	return result;
 }
