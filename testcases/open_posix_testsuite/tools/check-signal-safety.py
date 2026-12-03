@@ -89,12 +89,16 @@ class Finding:
     macro_notes: tuple
 
 
+class CompilationError(RuntimeError):
+    pass
+
+
 def compile_source(args, source, workdir):
     process = subprocess.run(["clang-18", *args, str(source)], cwd=workdir,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True)
     if process.returncode:
-        raise RuntimeError(f"{source} failed to compile in {workdir}\n{process.stdout}")
+        raise CompilationError(f"{source} failed to compile in {workdir}\n{process.stdout}")
     return process.stdout
 
 
@@ -231,8 +235,14 @@ def main():
             return collect(output, checker["DIAGNOSTIC"], directory)
 
         def check(case):
-            before = analyze(base_dir, case) if case in old_cases else []
             after = analyze(head_dir, case)
+            if not after or case not in old_cases:
+                return after
+            try:
+                before = analyze(base_dir, case)
+            except CompilationError:
+                # An uncompilable baseline cannot account for any finding.
+                return after
             return list(regressions(before, after, base_dir, head_dir))
 
         failures = 0
