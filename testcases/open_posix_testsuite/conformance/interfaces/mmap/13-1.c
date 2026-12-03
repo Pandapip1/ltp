@@ -44,6 +44,7 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	int fd;
 
 	struct stat stat_buff, stat_buff2;
+	struct timespec reset[2] = {{1000000000, 0}, {0, UTIME_OMIT}};
 	time_t atime1, atime2, atime3;
 
 	char *ch;
@@ -69,6 +70,14 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 		return PTS_UNRESOLVED;
 	}
 
+	/* Use an old atime so relatime can observe the mapped access. */
+	if (futimens(fd, reset) == -1) {
+		printf("Error at futimens(): %s\n", strerror(errno));
+		close(fd);
+		unlink(tmpfname);
+		return PTS_UNRESOLVED;
+	}
+
 	if (stat(tmpfname, &stat_buff) == -1) {
 		printf("Error at 1st stat(): %s\n", strerror(errno));
 		unlink(tmpfname);
@@ -77,7 +86,6 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	/* atime1: write */
 	atime1 = stat_buff.st_atime;
 
-	sleep(1);
 
 	printf("Time before mmap(): %ld\n", time(NULL));
 	pa = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -94,11 +102,6 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	}
 	/* for mmap */
 	atime2 = stat_buff2.st_atime;
-
-	/* Wait a while in case the precision of the sa_time
-	 * is not acurate enough to reflect the change
-	 */
-	sleep(1);
 
 	/* write reference to mapped memory */
 	ch = pa;
