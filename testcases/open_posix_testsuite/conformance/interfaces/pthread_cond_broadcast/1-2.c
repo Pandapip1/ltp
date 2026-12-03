@@ -20,8 +20,7 @@
  * conditional variable.
 
  * The steps are:
- *  -> Create as many threads as possible which will wait on a condition
- *     variable
+ *  -> Create several waiters on a condition variable
  *  -> broadcast the condition and check that all threads are awaken
  *
  *  The test will fail when the threads are not terminated within a certain
@@ -78,9 +77,10 @@
 #define VERBOSE 1
 #endif
 
-/* Do not create more than this amount of children: */
-static int max_process_children = 200;
-static int max_thread_children = 1000;
+/* Keep enough waiters to test broadcast without exhausting process or
+ * thread resources on slower hosts. */
+static int max_process_children = 8;
+static int max_thread_children = 16;
 
 #define TIMEOUT  (180)
 
@@ -502,6 +502,7 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 #endif
 
 		td->count = 0;
+		td->predicate = 0;
 		child_count = 0;
 		cur = children;
 

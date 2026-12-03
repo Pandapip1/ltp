@@ -49,12 +49,22 @@
 #define TIMEOUT (1000)		/* ns, timeout parameter for pthread_cond_timedwait */
 #define INTERVAL (700)		/* ns, frequency (actually, period) for the condition signaling */
 
-static char do_it = 1;
+static int do_it = 1;
+static pthread_mutex_t stop_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int running(void)
+{
+	int result;
+
+	pthread_mutex_lock(&stop_lock);
+	result = do_it;
+	pthread_mutex_unlock(&stop_lock);
+	return result;
+}
 static unsigned long count_cnd_sig = 0, count_cnd_wup = 0;
 #ifdef WITH_SYNCHRO
 static sem_t semsig1;
 static sem_t semsig2;
-static unsigned long count_sig = 0;
 #endif
 
 static sigset_t usersigs;
@@ -63,6 +73,7 @@ typedef struct {
 	int sig;
 #ifdef WITH_SYNCHRO
 	sem_t *sem;
+	unsigned long count;
 #endif
 } thestruct;
 
@@ -90,12 +101,14 @@ static void *sendsig(void *arg)
 			   "Unable to block SIGUSR1 and SIGUSR2 in signal thread");
 	}
 
-	while (do_it) {
+	while (running()) {
 #ifdef WITH_SYNCHRO
 		if ((ret = sem_wait(thearg->sem))) {
 			UNRESOLVED(errno, "Sem_wait in sendsig");
 		}
-		count_sig++;
+		if (!running())
+			break;
+		thearg->count++;
 #endif
 
 		ret = kill(process, thearg->sig);
@@ -114,9 +127,8 @@ static void sighdl1(int sig)
 {
 	(void) sig;
 #ifdef WITH_SYNCHRO
-	if (sem_post(&semsig1)) {
-		UNRESOLVED(errno, "Sem_post in signal handler 1");
-	}
+	if (sem_post(&semsig1))
+		_Exit(PTS_UNRESOLVED);
 #endif
 }
 
@@ -125,9 +137,8 @@ static void sighdl2(int sig)
 {
 	(void) sig;
 #ifdef WITH_SYNCHRO
-	if (sem_post(&semsig2)) {
-		UNRESOLVED(errno, "Sem_post in signal handler 2");
-	}
+	if (sem_post(&semsig2))
+		_Exit(PTS_UNRESOLVED);
 #endif
 }
 
@@ -152,7 +163,7 @@ static void *waiter(void *arg)
 		UNRESOLVED(ret, "Unable to lock mutex in waiter thread");
 	}
 
-	while (do_it) {
+	while (running()) {
 		ret = clock_gettime(CLOCK_REALTIME, &ts);
 		if (ret != 0) {
 			UNRESOLVED(ret, "Unable to get system time");
@@ -211,7 +222,7 @@ static void *worker(void *arg)
 		ts.tv_sec += 1;
 	}
 
-	while (do_it) {
+	while (running()) {
 		tsrem.tv_sec = ts.tv_sec;
 		tsrem.tv_nsec = ts.tv_nsec;
 
@@ -287,7 +298,9 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	arg2.sig = SIGUSR2;
 #ifdef WITH_SYNCHRO
 	arg1.sem = &semsig1;
+	arg1.count = 0;
 	arg2.sem = &semsig2;
+	arg2.count = 0;
 #endif
 
 	if ((ret = pthread_create(&th_sig1, NULL, sendsig, (void *)&arg1))) {
@@ -300,11 +313,15 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	/* Let's wait for a while now */
 	sleep(1);
 
-	/* Now stop the threads and join them */
-	do {
-		do_it = 0;
-	}
-	while (do_it);
+	/* Wake senders that may be waiting for an acknowledgment when the
+	 * receiving thread stops. They recheck the stop flag before kill. */
+	pthread_mutex_lock(&stop_lock);
+	do_it = 0;
+	pthread_mutex_unlock(&stop_lock);
+#ifdef WITH_SYNCHRO
+	if (sem_post(&semsig1) || sem_post(&semsig2))
+		UNRESOLVED(errno, "Could not wake signal senders");
+#endif
 
 	if ((ret = pthread_join(th_sig1, NULL))) {
 		UNRESOLVED(ret, "Signal 1 sender thread join failed");
@@ -320,10 +337,10 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	}
 #if VERBOSE > 0
 	output("Test executed successfully.\n");
-	output("  Condition was signaled %d times.\n", count_cnd_sig);
-	output("  pthread_timed_wait exited %d times.\n", count_cnd_wup);
+	output("  Condition was signaled %lu times.\n", count_cnd_sig);
+	output("  pthread_timed_wait exited %lu times.\n", count_cnd_wup);
 #ifdef WITH_SYNCHRO
-	output("  %d signals were sent meanwhile.\n", count_sig);
+	output("  %lu signals were sent meanwhile.\n", arg1.count + arg2.count);
 #endif
 #endif
 	PASSED;
