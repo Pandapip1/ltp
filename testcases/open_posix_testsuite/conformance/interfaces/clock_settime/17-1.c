@@ -14,7 +14,6 @@
 #include <errno.h>
 #include <stdio.h>
 #include <time.h>
-#include <unistd.h>
 #include "posixtest.h"
 
 #define TESTTIME 1037128358
@@ -27,10 +26,6 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 
 	tpset.tv_sec = TESTTIME;
 	tpset.tv_nsec = 0;
-	if (geteuid() != 0) {
-		printf("This test must be run as superuser\n");
-		return PTS_UNRESOLVED;
-	}
 	if (clock_settime(BOGUSCLOCKID, &tpset) == -1) {
 		if (EINVAL == errno) {
 			printf("Test PASSED\n");
