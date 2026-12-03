@@ -15,11 +15,11 @@
 #include <sched.h>
 #include <errno.h>
 #include <unistd.h>
-#include "posixtest.h"
+#include "sporadic_server.h"
 
-#if defined(_POSIX_SPORADIC_SERVER)&&(_POSIX_SPORADIC_SERVER != -1)||defined(_POSIX_THREAD_SPORADIC_SERVER)&&(_POSIX_THREAD_SPORADIC_SERVER != -1)
+#if PTS_SPORADIC_PRIORITY_DECLARED
 
-int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
+static int test_sporadic_priority(void)
 {
 	int result = -1;
 
@@ -36,10 +36,17 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	perror("An error occurs");
 	return PTS_FAIL;
 }
-#else
+#endif
+
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	printf("Does not support SS (SPORADIC SERVER)\n");
-	return PTS_UNSUPPORTED;
-}
+	int status = pts_check_sporadic_priority();
+
+	if (status != PTS_PASS)
+		return status;
+#if PTS_SPORADIC_PRIORITY_DECLARED
+	return test_sporadic_priority();
+#else
+	return PTS_UNRESOLVED;
 #endif
+}

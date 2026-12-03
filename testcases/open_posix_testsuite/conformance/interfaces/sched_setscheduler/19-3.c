@@ -19,11 +19,11 @@
 #include <sched.h>
 #include <stdio.h>
 #include <unistd.h>
-#include "posixtest.h"
+#include "sporadic_server.h"
 
-#if defined(_POSIX_SPORADIC_SERVER)&&(_POSIX_SPORADIC_SERVER != -1)
+#if PTS_SPORADIC_SERVER_DECLARED
 
-int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
+static int test_sporadic_server(void)
 {
 	int policy, result;
 	struct sched_param param;
@@ -58,11 +58,17 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	perror("Unknow error");
 	return PTS_FAIL;
 }
-#else
+#endif
+
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	printf("Does not support SS (SPORADIC SERVER)\n");
-	return PTS_UNSUPPORTED;
-}
+	int status = pts_check_sporadic_server();
 
+	if (status != PTS_PASS)
+		return status;
+#if PTS_SPORADIC_SERVER_DECLARED
+	return test_sporadic_server();
+#else
+	return PTS_UNRESOLVED;
 #endif
+}

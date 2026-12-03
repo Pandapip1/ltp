@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Fixture path relative to interfaces<TAB>runtime capability expression
+# | means any listed capability is sufficient.
+sched_get_priority_max/1-3.c	sporadic-server|thread-sporadic-server
+sched_get_priority_min/1-3.c	sporadic-server|thread-sporadic-server
+sched_setparam/23-2.c	sporadic-server
+sched_setparam/23-3.c	sporadic-server
+sched_setparam/23-4.c	sporadic-server
+sched_setparam/23-5.c	sporadic-server
+sched_setparam/25-2.c	sporadic-server
+sched_setparam/25-3.c	sporadic-server
+sched_setparam/25-4.c	sporadic-server
+sched_setscheduler/17-2.c	sporadic-server
+sched_setscheduler/17-3.c	sporadic-server
+sched_setscheduler/17-4.c	sporadic-server
+sched_setscheduler/19-2.c	sporadic-server
+sched_setscheduler/19-3.c	sporadic-server
+sched_setscheduler/19-4.c	sporadic-server
