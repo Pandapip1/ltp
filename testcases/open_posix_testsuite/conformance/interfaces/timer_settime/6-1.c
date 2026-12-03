@@ -31,12 +31,12 @@
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	struct sigevent ev;
+	struct sigevent ev = {0};
 	timer_t tid;
 	struct itimerspec its;
 	struct timespec tsbefore, tsafter;
 	sigset_t set;
-	int sig, i, delta, timeelapsed;
+	int sig, i;
 
 	/*
 	 * set up signal set containing SIGTOTEST that will be used
@@ -74,18 +74,10 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 		return PTS_UNRESOLVED;
 	}
 
-	/*
-	 * - get the time
-	 * - call timer_settime()
-	 * - wait for the signal
-	 * - get the time again => value.it_value
-	 * - wait for signal again
-	 * - get the time again => value.it_interval
-	 * - repeat previous 2
-	 * - delete the timer
-	 */
-
-	if (clock_gettime(CLOCK_REALTIME, &tsbefore) != 0) {
+	/* Compare receipt times with the timer's schedule. Comparing one
+	 * receipt with the next would charge a late first receipt against
+	 * the second, even if both expirations were correctly spaced. */
+	if (clock_gettime(CLOCK_MONOTONIC, &tsbefore) != 0) {
 		perror("clock_gettime() did not return success\n");
 		return PTS_UNRESOLVED;
 	}
@@ -95,51 +87,31 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 		return PTS_UNRESOLVED;
 	}
 
-	if (sigwait(&set, &sig) == -1) {
-		perror("sigwait() failed\n");
-		return PTS_UNRESOLVED;
-	}
+	for (i = 0; i < 3; i++) {
+		time_t expected = TIMERVALUESEC + i * TIMERINTERVALSEC;
+		time_t delta;
+		long nsec;
+		int error = sigwait(&set, &sig);
 
-	if (clock_gettime(CLOCK_REALTIME, &tsafter) != 0) {
-		perror("clock_gettime() did not return success\n");
-		return PTS_UNRESOLVED;
-	}
-
-	timeelapsed = tsafter.tv_sec - tsbefore.tv_sec;
-	if (timeelapsed < 0) {
-		perror("clock_gettime inconsistent\n");
-		return PTS_UNRESOLVED;
-	}
-
-	delta = timeelapsed - TIMERVALUESEC;
-
-	if ((delta > ACCEPTABLEDELTA) || (delta < 0)) {
-		perror("timer_settime() did not expire after value.it_value\n");
-		return PTS_UNRESOLVED;
-	}
-
-	for (i = 0; i < 2; i++) {
-		tsbefore.tv_sec = tsafter.tv_sec;
-		tsbefore.tv_nsec = tsafter.tv_nsec;
-		if (sigwait(&set, &sig) == -1) {
-			perror("sigwait() failed\n");
+		if (error != 0) {
+			printf("sigwait() failed: %d\n", error);
+			return PTS_UNRESOLVED;
+		}
+		if (clock_gettime(CLOCK_MONOTONIC, &tsafter) != 0) {
+			perror("clock_gettime() did not return success");
 			return PTS_UNRESOLVED;
 		}
 
-		if (clock_gettime(CLOCK_REALTIME, &tsafter) != 0) {
-			perror("clock_gettime() did not return success\n");
-			return PTS_UNRESOLVED;
+		delta = tsafter.tv_sec - tsbefore.tv_sec - expected;
+		nsec = tsafter.tv_nsec - tsbefore.tv_nsec;
+		if (nsec < 0) {
+			delta--;
+			nsec += 1000000000L;
 		}
-		timeelapsed = tsafter.tv_sec - tsbefore.tv_sec;
-		if (timeelapsed < 0) {
-			perror("clock_gettime inconsistent\n");
-			return PTS_UNRESOLVED;
-		}
-
-		delta = timeelapsed - TIMERINTERVALSEC;
-
-		if ((delta > ACCEPTABLEDELTA) || (delta < 0)) {
-			printf("timer did not wait for correct interval\n");
+		if (delta < 0 || delta > ACCEPTABLEDELTA ||
+		    (delta == ACCEPTABLEDELTA && nsec > 0)) {
+			printf("expiration %d arrived %+ld seconds and %ld ns from schedule\n",
+			       i + 1, (long)delta, nsec);
 			return PTS_FAIL;
 		}
 	}
