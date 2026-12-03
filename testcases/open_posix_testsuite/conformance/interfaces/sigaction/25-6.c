@@ -13,8 +13,8 @@
 
   Steps:
   The child installs a SIGFPE handler without SA_NODEFER and raises SIGFPE.
-  On the first invocation the handler raises SIGFPE again. A nested call
-  exits the child with PTS_FAIL. The parent checks its exit status.
+  The first invocation raises SIGFPE again and verifies it is pending.
+  A nested call fails. The child passes after a second, nonnested call.
 */
 
 #include <signal.h>
@@ -25,17 +25,26 @@
 
 static volatile sig_atomic_t inside_handler;
 static volatile sig_atomic_t raised_again;
+static volatile sig_atomic_t delivered_again;
 
 static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 {
+	sigset_t pending;
+
 	if (inside_handler)
 		_exit(PTS_FAIL);
 
-	inside_handler = 1;
-	if (!raised_again) {
-		raised_again = 1;
-		raise(SIGFPE);
+	if (raised_again) {
+		delivered_again = 1;
+		return;
 	}
+
+	inside_handler = 1;
+	raised_again = 1;
+	if (raise(SIGFPE) != 0 || sigpending(&pending) == -1)
+		_exit(PTS_UNRESOLVED);
+	if (sigismember(&pending, SIGFPE) != 1)
+		_exit(PTS_FAIL);
 	inside_handler = 0;
 }
 
@@ -45,6 +54,11 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 		/* child */
 
 		struct sigaction act;
+		sigset_t mask;
+
+		if (sigfillset(&mask) == -1 || sigdelset(&mask, SIGFPE) == -1 ||
+		    sigprocmask(SIG_SETMASK, &mask, NULL) == -1)
+			return PTS_UNRESOLVED;
 
 		act.sa_handler = handler;
 		act.sa_flags = 0;
@@ -55,13 +69,18 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 			return PTS_UNRESOLVED;
 		}
 
-		if (raise(SIGFPE) == -1) {
+		if (raise(SIGFPE) != 0) {
 			perror("Unexpected error while attempting to "
 			       "setup test pre-conditions");
 			return PTS_UNRESOLVED;
 		}
 
-		return PTS_PASS;
+		/* SIGFPE is the only pending signal this mask can unblock.
+		 * POSIX requires delivery before sigprocmask returns if it
+		 * has not already been delivered after the first handler. */
+		if (sigprocmask(SIG_SETMASK, &mask, NULL) == -1)
+			return PTS_UNRESOLVED;
+		return delivered_again ? PTS_PASS : PTS_FAIL;
 	} else {
 		int s;
 
