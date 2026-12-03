@@ -425,6 +425,10 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 #endif
 
 		if (do_stack_tests) {
+			int unchanged;
+
+			/* stacksize specifies a minimum. Compare the same stack
+			 * workload with identical initial attributes. */
 			/* stack grow test */
 			/* We need the thread attribute to specify a minimal stack */
 			if ((scenarii[sc].altstack == 0)
@@ -433,22 +437,13 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 				output("Processing stack grow test\n");
 #endif
 
-				ret =
-				    test_stack(&scenarii[sc].ta,
-					       2 *
-					       sysconf(_SC_THREAD_STACK_MIN));
+				unchanged = test_stack(&scenarii[sc].ta, 0);
+				ret = test_stack(&scenarii[sc].ta,
+						 2 * sysconf(_SC_THREAD_STACK_MIN));
 
-				if (ret == 0) {
-					if (scenarii[sc].guard == 2) {
-						FAILED
-						    ("Changing the stacksize after the thread was created changed the running thread stack size");
-					}
-#if VERBOSE > 2
-					else
-						output
-						    ("We were able to overflow the stack, but the guard area is unknow or null\n");
-#endif
-
+				if (ret != 2 && unchanged != 2 && ret != unchanged) {
+					output("Stack probe: unchanged=%d, modified=%d\n", unchanged, ret);
+					FAILED("Increasing the stack size attribute changed the stack probe result");
 				}
 
 				if ((ret != 2) && (scenarii[sc].result == 1)) {
@@ -466,7 +461,8 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 				}
 #endif
 
-				if ((ret == 2) && (scenarii[sc].result == 0)) {
+				if ((ret == 2 || unchanged == 2) &&
+				    scenarii[sc].result == 0) {
 					UNRESOLVED(-1,
 						   "An unexpected error occured\n");
 				}
@@ -489,13 +485,13 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 				output("Processing stack decrease test\n");
 #endif
 
-				ret =
-				    test_stack(&scenarii[sc].ta,
-					       sysconf(_SC_THREAD_STACK_MIN));
+				unchanged = test_stack(&scenarii[sc].ta, 0);
+				ret = test_stack(&scenarii[sc].ta,
+						 sysconf(_SC_THREAD_STACK_MIN));
 
-				if (ret == 1) {
-					FAILED
-					    ("Decreasing the stack size after thread is created had an influence on the thread");
+				if (ret != 2 && unchanged != 2 && ret != unchanged) {
+					output("Stack probe: unchanged=%d, modified=%d\n", unchanged, ret);
+					FAILED("Decreasing the stack size attribute changed the stack probe result");
 				}
 
 				if ((ret == 0) && (scenarii[sc].result == 1)) {
@@ -503,7 +499,8 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 						   "An error was expected but the thread creation succeeded");
 				}
 
-				if ((ret == 2) && (scenarii[sc].result == 0)) {
+				if ((ret == 2 || unchanged == 2) &&
+				    scenarii[sc].result == 0) {
 					UNRESOLVED(-1,
 						   "An unexpected error occured\n");
 				}
