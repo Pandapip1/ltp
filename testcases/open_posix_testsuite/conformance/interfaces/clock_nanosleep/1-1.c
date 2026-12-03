@@ -47,11 +47,14 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 		slepts = slepts - 1;
 	}
 
-	if ((slepts > 0) || (sleptns > SLEEPNSEC)) {
+	/* Meeting the requested interval exactly is sufficient. */
+	if (slepts > 0 || (slepts == 0 && sleptns >= SLEEPNSEC)) {
 		printf("Test PASSED\n");
 		return PTS_PASS;
 	}
 
-	printf("clock_nanosleep() did not sleep long enough\n");
+	printf("clock_nanosleep() did not sleep long enough: "
+	       "elapsed %d s and %d ns, requested %d ns\n",
+	       slepts, sleptns, SLEEPNSEC);
 	return PTS_FAIL;
 }
