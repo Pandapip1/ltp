@@ -41,9 +41,6 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <semaphore.h>
-#ifdef	__linux__
-#include <sys/sysinfo.h>
-#endif
 
 #include "../testfrmw/testfrmw.h"
 #include "../testfrmw/testfrmw.c"
@@ -79,8 +76,8 @@
 
 /* Keep enough waiters to test broadcast without exhausting process or
  * thread resources on slower hosts. */
-static int max_process_children = 8;
-static int max_thread_children = 16;
+static const int max_process_children = 8;
+static const int max_thread_children = 16;
 
 #define TIMEOUT  (180)
 
@@ -256,42 +253,6 @@ static void *timer(void *arg PTS_ATTRIBUTE_UNUSED)
 	return NULL;		/* For compiler */
 }
 
-#ifdef __linux__
-static void children_number(void)
-{
-	struct sysinfo sysinformation;
-	int ret;
-	int avail_number;
-	unsigned long per_process;
-	unsigned long min_stack;
-
-	min_stack = sysconf(_SC_THREAD_STACK_MIN);
-
-	ret = sysinfo(&sysinformation);
-	if (ret != 0)
-		UNRESOLVED(ret, "Failed to get system information.");
-
-	per_process = min_stack * max_thread_children;
-	if (per_process > sysinformation.freeram)
-		UNTESTED("Not enough memory.");
-
-	avail_number = sysinformation.freeram / per_process;
-
-	if (avail_number < 10)
-		UNTESTED("Not enough memory.");
-
-	max_process_children = (avail_number < max_process_children ?
-				avail_number : max_process_children);
-
-	return;
-}
-#else
-static void children_number(void)
-{
-	return;
-}
-#endif
-
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
 	int ret;
@@ -316,8 +277,6 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	struct testdata alternativ;
 
 	output_init();
-
-	children_number();
 
 	/* check the system abilities */
 	pshared = sysconf(_SC_THREAD_PROCESS_SHARED);
