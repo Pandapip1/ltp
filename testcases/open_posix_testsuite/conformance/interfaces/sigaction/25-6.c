@@ -12,49 +12,40 @@
   reentered.
 
   Steps:
-  1. Fork a new process
-  2. (parent) wait for child
-  3. (child) Setup a signal handler for SIGFPE
-  4. (child) raise SIGFPE
-  5. (child, signal handler) increment handler count
-  6. (child, signal handler) if count is 1 then raise SIGFPE
-  7. (child, signal handler) if count is 2 then set error variable
-  8. (child) if error is set then return -1, else return 0
-  6. (parent - returning from wait) If child returned 0 then exit 0,
-     otherwise exit -1.
+  The child installs a SIGFPE handler without SA_NODEFER and raises SIGFPE.
+  The first invocation raises SIGFPE again and verifies it is pending.
+  A nested call fails. The child passes after a second, nonnested call.
 */
 
 #include <signal.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "posixtest.h"
 
-static int handler_count = 0;
-static int handler_error = 0;
+static volatile sig_atomic_t inside_handler;
+static volatile sig_atomic_t raised_again;
+static volatile sig_atomic_t delivered_again;
 
 static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 {
-	static int inside_handler = 0;
+	sigset_t pending;
 
-	printf("SIGFPE caught\n");
-	if (inside_handler) {
-		printf("Signal caught while inside handler\n");
-		handler_error++;
-		exit(-1);
+	if (inside_handler)
+		_exit(PTS_FAIL);
+
+	if (raised_again) {
+		delivered_again = 1;
+		return;
 	}
 
-	inside_handler++;
-	handler_count++;
-
-	if (handler_count == 1) {
-		printf("Raising SIGFPE\n");
-		raise(SIGFPE);
-		printf("Returning from raising SIGFPE\n");
-	}
-
-	inside_handler--;
+	inside_handler = 1;
+	raised_again = 1;
+	if (raise(SIGFPE) != 0 || sigpending(&pending) == -1)
+		_exit(PTS_UNRESOLVED);
+	if (sigismember(&pending, SIGFPE) != 1)
+		_exit(PTS_FAIL);
+	inside_handler = 0;
 }
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
@@ -63,6 +54,11 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 		/* child */
 
 		struct sigaction act;
+		sigset_t mask;
+
+		if (sigfillset(&mask) == -1 || sigdelset(&mask, SIGFPE) == -1 ||
+		    sigprocmask(SIG_SETMASK, &mask, NULL) == -1)
+			return PTS_UNRESOLVED;
 
 		act.sa_handler = handler;
 		act.sa_flags = 0;
@@ -73,16 +69,18 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 			return PTS_UNRESOLVED;
 		}
 
-		if (raise(SIGFPE) == -1) {
+		if (raise(SIGFPE) != 0) {
 			perror("Unexpected error while attempting to "
 			       "setup test pre-conditions");
 			return PTS_UNRESOLVED;
 		}
 
-		if (handler_error)
+		/* SIGFPE is the only pending signal this mask can unblock.
+		 * POSIX requires delivery before sigprocmask returns if it
+		 * has not already been delivered after the first handler. */
+		if (sigprocmask(SIG_SETMASK, &mask, NULL) == -1)
 			return PTS_UNRESOLVED;
-
-		return PTS_PASS;
+		return delivered_again ? PTS_PASS : PTS_FAIL;
 	} else {
 		int s;
 
@@ -93,7 +91,7 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 			return PTS_UNRESOLVED;
 		}
 
-		if (!WEXITSTATUS(s)) {
+		if (WIFEXITED(s) && WEXITSTATUS(s) == PTS_PASS) {
 			printf("Test PASSED\n");
 			return PTS_PASS;
 		}
