@@ -7,92 +7,69 @@
  */
 
 /*
- * assertion:
- *
- *	It the operations has not yet completed, [EINPROGRESS] shall be
- *	returned.
- *
- * method:
- *
- *	queue a lot of aio_write() to a given fildes.
- *	then check if at least on is EINPROGRESS
- *	if yes, result is pass otherwise unresolved
- *
+ * aio_error() shall return EINPROGRESS while a request is pending.
+ * Read from an empty pipe so the request cannot complete before the
+ * pending status is observed. Then supply a byte and reap the request.
  */
 
-#include <stdio.h>
-#include <sys/types.h>
-#include <unistd.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <string.h>
-#include <errno.h>
-#include <stdlib.h>
 #include <aio.h>
+#include <errno.h>
+#include <stdio.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "posixtest.h"
-#include "tempfile.h"
 
 #define TNAME "aio_error/2-1.c"
 
-#define BUF_NB		128
-#define BUF_SIZE	1024
-
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	char tmpfname[PATH_MAX];
-	int fd;
-	struct aiocb *aiocb[BUF_NB];
-	int i;
-	int ret;
+	int fd[2], pending, status, write_ok;
+	char byte;
+	ssize_t received;
+	struct aiocb cb = { 0 };
+	const struct aiocb *requests[] = { &cb };
+	const struct timespec limit = { 5, 0 };
 
 	if (sysconf(_SC_ASYNCHRONOUS_IO) < 200112L)
 		return PTS_UNSUPPORTED;
 
-	PTS_GET_TMP_FILENAME(tmpfname, "pts_aio_error_2_1");
-	unlink(tmpfname);
-	fd = open(tmpfname, O_CREAT | O_RDWR | O_EXCL, S_IRUSR | S_IWUSR);
-	if (fd == -1) {
-		printf(TNAME " Error at open(): %s\n", strerror(errno));
+	if (pipe(fd) == -1) {
+		perror(TNAME " pipe");
 		return PTS_UNRESOLVED;
 	}
+	cb.aio_fildes = fd[0];
+	cb.aio_buf = &byte;
+	cb.aio_nbytes = 1;
+	cb.aio_sigevent.sigev_notify = SIGEV_NONE;
+	if (aio_read(&cb) == -1) {
+		perror(TNAME " aio_read");
+		close(fd[1]);
+		close(fd[0]);
+		return PTS_FAIL;
+	}
 
-	unlink(tmpfname);
-
-	/* create AIO req */
-
-	for (i = 0; i < BUF_NB; i++) {
-		aiocb[i] = calloc(1, sizeof(struct aiocb));
-		if (aiocb[i] == NULL) {
-			printf(TNAME " Error at malloc(): %s\n",
-			       strerror(errno));
-			return PTS_UNRESOLVED;
-		}
-		aiocb[i]->aio_fildes = fd;
-		aiocb[i]->aio_buf = malloc(BUF_SIZE);
-		if (aiocb[i]->aio_buf == NULL) {
-			printf(TNAME " Error at malloc(): %s\n",
-			       strerror(errno));
-			return PTS_UNRESOLVED;
-		}
-		aiocb[i]->aio_nbytes = BUF_SIZE;
-		aiocb[i]->aio_offset = 0;
-		aiocb[i]->aio_sigevent.sigev_notify = SIGEV_NONE;
-
-		if (aio_write(aiocb[i]) == -1) {
-			printf(TNAME " loop %d: Error at aio_write(): %s\n",
-			       i, strerror(errno));
+	pending = aio_error(&cb);
+	write_ok = write(fd[1], "x", 1) == 1;
+	close(fd[1]);
+	while ((status = aio_error(&cb)) == EINPROGRESS) {
+		if (aio_suspend(requests, 1, &limit) == -1 && errno != EINTR) {
+			perror(TNAME " aio_suspend");
+			close(fd[0]);
 			return PTS_FAIL;
 		}
 	}
+	received = aio_return(&cb);
+	close(fd[0]);
 
-	ret = PTS_UNRESOLVED;
-	for (i = 0; i < BUF_NB; i++) {
-		if (aio_error(aiocb[i]) == EINPROGRESS) {
-			ret = PTS_PASS;
-			break;
-		}
+	if (pending != EINPROGRESS) {
+		printf(TNAME " expected EINPROGRESS, got %d\n", pending);
+		return PTS_FAIL;
+	}
+	if (!write_ok || status != 0 || received != 1 || byte != 'x') {
+		printf(TNAME " pipe read did not complete successfully\n");
+		return PTS_FAIL;
 	}
 
-	return ret;
+	return PTS_PASS;
 }
