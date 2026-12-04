@@ -20,43 +20,9 @@
  *	- check aio_write return value
  */
 
-#include <stdio.h>
-#include <sys/types.h>
-#include <unistd.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <string.h>
-#include <errno.h>
-#include <stdlib.h>
-#include <aio.h>
-
-#include "posixtest.h"
-
-#define TNAME "aio_write/6-1.c"
+#include "aio_priority_rejection.h"
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	struct aiocb aiocb;
-
-	if (sysconf(_SC_ASYNCHRONOUS_IO) < 200112L)
-		return PTS_UNSUPPORTED;
-
-	if (sysconf(_SC_PRIORITIZED_IO) < 200112L)
-		return PTS_UNTESTED;
-
-	memset(&aiocb, 0, sizeof(struct aiocb));
-	aiocb.aio_reqprio = -1;
-
-	if (aio_write(&aiocb) != -1) {
-		printf(TNAME " aio_write should fail!\n");
-		exit(PTS_FAIL);
-	}
-
-	if (errno != EINVAL) {
-		printf(TNAME " errno should be EINVAL!\n");
-		exit(PTS_FAIL);
-	}
-
-	printf("Test PASSED\n");
-	return PTS_PASS;
+	return check_priority_rejection(aio_write, "aio_write/6-1.c", EINVAL);
 }
