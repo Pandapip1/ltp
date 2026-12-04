@@ -6,74 +6,83 @@
  * of this license, see the COPYING file at the top level of this
  * source tree.
 
-  Test case for assertion #4 of the sigaction system call that shows
-  that attempting to add SIGKILL can not be added to the signal mask
-  for a signal handler.
-
-  Steps:
-  1. Fork a new process
-  2. (parent) wait for child
-  3. (child) Setup a signal handler for SIGTSTP with SIGKILL added to
-             the signal mask
-  4. (child) raise SIGTSTP
-  5. (child, signal handler) raise SIGKILL
-  5. (child) If still alive then exit -1
-  6. (parent - returning from wait) If child was killed then return success,
-     otherwise fail.
+  Asserts that SIGKILL does not enter the signal mask while a SIGTSTP
+  handler runs, even if the handler's sa_mask includes SIGKILL. The
+  parent checks that raising SIGKILL in the handler kills the child.
 */
 
 #include <signal.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "posixtest.h"
 
 static void handler(int signo PTS_ATTRIBUTE_UNUSED)
 {
-	raise(SIGKILL);
-	exit(0);
+	sigset_t mask;
+	int blocked;
+
+	if (sigprocmask(SIG_SETMASK, NULL, &mask) == -1)
+		_exit(PTS_UNRESOLVED);
+	blocked = sigismember(&mask, SIGKILL);
+	if (blocked < 0)
+		_exit(PTS_UNRESOLVED);
+	if (blocked)
+		_exit(PTS_FAIL);
+	if (raise(SIGKILL) != 0)
+		_exit(PTS_UNRESOLVED);
+	_exit(PTS_FAIL);
 }
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	if (fork() == 0) {
+	pid_t child = fork();
+
+	if (child < 0) {
+		perror("fork");
+		return PTS_UNRESOLVED;
+	}
+	if (child == 0) {
 		/* child */
 
-		/*
-		 * NOTE: This block of code will return 0 for error
-		 *       and anything else for success.
-		 */
-
 		struct sigaction act;
+		sigset_t mask;
+
+		if (sigfillset(&mask) == -1 || sigdelset(&mask, SIGTSTP) == -1 ||
+		    sigprocmask(SIG_SETMASK, &mask, NULL) == -1)
+			return PTS_UNRESOLVED;
 
 		act.sa_handler = handler;
 		act.sa_flags = 0;
-		sigemptyset(&act.sa_mask);
-		sigaddset(&act.sa_mask, SIGKILL);
-		if (sigaction(SIGTSTP, &act, 0) == -1) {
+		if (sigemptyset(&act.sa_mask) == -1 ||
+		    sigaddset(&act.sa_mask, SIGKILL) == -1 ||
+		    sigaction(SIGTSTP, &act, 0) == -1) {
 			perror("Unexpected error while attempting to "
 			       "setup test pre-conditions");
-			return PTS_PASS;
+			return PTS_UNRESOLVED;
 		}
 
-		if (raise(SIGTSTP) == -1) {
+		if (raise(SIGTSTP) != 0) {
 			perror("Unexpected error while attempting to "
 			       "setup test pre-conditions");
+			return PTS_UNRESOLVED;
 		}
 
-		return PTS_PASS;
+		return PTS_FAIL;
 	} else {
 		int s;
 
 		/* parent */
-		if (wait(&s) == -1) {
+		if (waitpid(child, &s, 0) == -1) {
 			perror("Unexpected error while setting up test "
 			       "pre-conditions");
 			return PTS_UNRESOLVED;
 		}
 
-		if (!WIFEXITED(s)) {
+		if (WIFEXITED(s) && WEXITSTATUS(s) == PTS_UNRESOLVED)
+			return PTS_UNRESOLVED;
+
+		if (WIFSIGNALED(s) && WTERMSIG(s) == SIGKILL) {
 			printf("Test PASSED\n");
 			return PTS_PASS;
 		}
