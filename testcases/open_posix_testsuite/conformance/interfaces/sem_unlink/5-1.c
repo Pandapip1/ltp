@@ -14,205 +14,85 @@
 * with this program; if not, write the Free Software Foundation, Inc.,
 * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-* This sample test aims to check the following assertion:
-*
-*  sem_unlink will return -1 and set errno to ENAMETOOLONG when the semaphore
-* name length is greater than PATH_MAX or a component length is greater than
-* NAME_MAX.
-
-* The steps are:
-* -> If PATH_MAX is positive,
-*    -> create a semaphore with a name bigger than PATH_MAX.
-*    -> if the creation succeeds, try to unlink. It should fail.
-* -> If NAME_MAX is positive, do similar test.
-
-* The test fails if the ENAMETOOLONG is not returned.
-* It also FAILS if this error is returned, as it means we can create a semaphore
-* which cannot be removed.
-* So actually, if the creation succeeds, the test fails :))
-
 */
 
-
-/******************************************************************************/
-/*************************** standard includes ********************************/
-/******************************************************************************/
-#include <pthread.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-
-#include <semaphore.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <semaphore.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "posixtest.h"
 
-/******************************************************************************/
-/***************************   Test framework   *******************************/
-/******************************************************************************/
-#include "../testfrmw/testfrmw.h"
-#include "../testfrmw/testfrmw.c"
-/* This header is responsible for defining the following macros:
- * UNRESOLVED(ret, descr);
- *    where descr is a description of the error and ret is an int
- *   (error code for example)
- * FAILED(descr);
- *    where descr is a short text saying why the test has failed.
- * PASSED();
- *    No parameter.
- *
- * Both three macros shall terminate the calling process.
- * The testcase shall not terminate in any other maneer.
- *
- * The other file defines the functions
- * void output_init()
- * void output(char * string, ...)
- *
- * Those may be used to output information.
- */
-
-/******************************************************************************/
-/**************************** Configuration ***********************************/
-/******************************************************************************/
-#ifndef VERBOSE
-#define VERBOSE 1
+#ifdef _XOPEN_NAME_MAX
+#define TEST_NAME_LIMIT _XOPEN_NAME_MAX
+#else
+#define TEST_NAME_LIMIT _POSIX_NAME_MAX
 #endif
 
-#define SEM_NAME  "/sem_unlink_5_1"
-
-#ifdef PATH_MAX
-#undef PATH_MAX
+#ifdef _XOPEN_PATH_MAX
+#define TEST_PATH_LIMIT _XOPEN_PATH_MAX
+#else
+#define TEST_PATH_LIMIT _POSIX_PATH_MAX
 #endif
 
-#ifdef NAME_MAX
-#undef NAME_MAX
-#endif
+/* A name longer than the POSIX limits may or may not be accepted.
+ * If sem_open creates it, sem_unlink must accept that same name. */
+static int check_name(size_t length)
+{
+	char name[TEST_PATH_LIMIT + TEST_NAME_LIMIT + 4];
+	sem_t *sem;
+	int prefix, result, error;
 
-/******************************************************************************/
-/***************************    Test case   ***********************************/
-/******************************************************************************/
+	prefix = snprintf(name, sizeof(name), "/su51%08lx",
+			  (unsigned long)getpid() & 0xffffffffUL);
+	if (prefix < 0 || (size_t)prefix > length || length >= sizeof(name))
+		return PTS_UNRESOLVED;
+	memset(name + prefix, 'x', length - (size_t)prefix);
+	name[length] = '\0';
 
-/* The main test function. */
+	sem = sem_open(name, O_CREAT | O_EXCL, (mode_t)0600, 1U);
+	if (sem == SEM_FAILED) {
+		if (errno != ENAMETOOLONG && errno != EINVAL) {
+			perror("sem_open");
+			return PTS_UNRESOLVED;
+		}
+		/* This name was rejected without creating an object. POSIX
+		 * permits ENAMETOOLONG here but does not require it. */
+		if (sem_unlink(name) != -1) {
+			puts("sem_unlink succeeded for the rejected name");
+			return PTS_FAIL;
+		}
+		return PTS_PASS;
+	}
+
+	result = sem_unlink(name);
+	error = errno;
+	if (sem_close(sem) != 0) {
+		perror("sem_close");
+		return PTS_UNRESOLVED;
+	}
+	if (result != 0) {
+		printf("sem_unlink rejected a name accepted by sem_open: errno %d\n",
+		       error);
+		return PTS_FAIL;
+	}
+	return PTS_PASS;
+}
+
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	int ret, error;
-	sem_t *sem;
-	long PATH_MAX, NAME_MAX;
-	char *sem_name;
+	int result;
 
-	/* Initialize output */
-	output_init();
-
-	/* Get PATH_MAX value */
-	PATH_MAX = pathconf("/", _PC_PATH_MAX);
-
-#if VERBOSE > 0
-	output("PATH_MAX: %ld\n", PATH_MAX);
-#endif
-
-	if (PATH_MAX > 0) {
-		/* create a semaphore with a name longer than PATH_MAX */
-		sem_name = calloc(PATH_MAX + 1, sizeof(char));
-
-		if (sem_name == NULL) {
-			UNRESOLVED(errno,
-				   "Failed to allocate space for the semaphore name");
-		}
-
-		/* the space was allocated */
-		sem_name[0] = '/';
-
-		sem_name[PATH_MAX] = '\0';
-
-		memset(sem_name + 1, 'P', PATH_MAX - 1);
-
-		/* Create the semaphore */
-		sem = sem_open(sem_name, O_CREAT, 0777, 1);
-
-		if (sem != SEM_FAILED) {
-			ret = sem_unlink(sem_name);
-			error = errno;
-			free(sem_name);
-
-			if (ret == 0) {
-				FAILED
-				    ("The function did not return ENAMETOOLONG as expected");
-			} else {
-				output("Error was %d: %s\n", error,
-				       strerror(error));
-				FAILED
-				    ("Unable to unlink a semaphore which we just created");
-			}
-		}
-#if VERBOSE > 0
-		else {
-			output
-			    ("Creation of the semaphore failed with error %d: %s\n",
-			     errno, strerror(errno));
-		}
-
-#endif
-
-	}
-
-	/* Get NAME_MAX value */
-	NAME_MAX = pathconf("/", _PC_NAME_MAX);
-
-#if VERBOSE > 0
-	output("NAME_MAX: %ld\n", NAME_MAX);
-
-#endif
-
-	if (NAME_MAX > 0) {
-		/* create a semaphore with a name longer than NAME_MAX */
-		sem_name = calloc(NAME_MAX + 3, sizeof(char));
-
-		if (sem_name == NULL) {
-			UNRESOLVED(errno,
-				   "Failed to allocate space for the semaphore name");
-		}
-
-		/* the space was allocated */
-		sem_name[0] = '/';
-
-		sem_name[NAME_MAX + 2] = '\0';
-
-		memset(sem_name + 1, 'N', NAME_MAX + 1);
-
-		/* Create the semaphore */
-		sem = sem_open(sem_name, O_CREAT, 0777, 1);
-
-		if (sem != SEM_FAILED) {
-			ret = sem_unlink(sem_name);
-			error = errno;
-			free(sem_name);
-
-			if (ret == 0) {
-				FAILED
-				    ("The function did not return ENAMETOOLONG as expected");
-			} else {
-				output("Error was %d: %s\n", error,
-				       strerror(error));
-				FAILED
-				    ("Unable to unlink a semaphore which we just created");
-			}
-		}
-#if VERBOSE > 0
-		else {
-			output
-			    ("Creation of the semaphore failed with error %d: %s\n",
-			     errno, strerror(errno));
-		}
-
-#endif
-
-	}
-
-	/* Test passed */
-#if VERBOSE > 0
-	output("Test passed\n");
-
-#endif
-	PASSED;
+	/* Count the leading slash separately from the component. */
+	result = check_name((size_t)TEST_NAME_LIMIT + 2);
+	if (result != PTS_PASS)
+		return result;
+	result = check_name((size_t)TEST_PATH_LIMIT + 1);
+	if (result != PTS_PASS)
+		return result;
+	puts("TEST PASSED");
+	return PTS_PASS;
 }

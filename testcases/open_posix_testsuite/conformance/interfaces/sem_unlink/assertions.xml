@@ -14,8 +14,8 @@ insufficient priviledge to unlink the semaphore.
 ERROR: ENOENT: Trying to unlink a named semaphore which doesn't exist.
   </assertion>
   <assertion id="5" tag="ref:XSH6TC2:40127:40129">
-ERROR: ENAMETOOLONG: The semaphore name length is greater than PATH_MAX or
-a patch component length is greater than NAME_MAX.
+ENAMETOOLONG is permitted for names exceeding the POSIX or XSI limits.
+A name accepted by sem_open shall not produce ENAMETOOLONG in sem_unlink.
   </assertion>
   <assertion id="6" tag="ref:XSH6:39105:39106">
 Calls to sem_open to recreate/reconnect the semaphore actually refer to a new
