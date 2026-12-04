@@ -12,56 +12,51 @@
  *
  */
 
-#include <pthread.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <sys/mman.h>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <fcntl.h>
-#include <string.h>
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
+
 #include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include "posixtest.h"
 
 #define TNAME "munmap/2-1.c"
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	int rc, fd, map_size;
+	int rc;
+	long map_size = sysconf(_SC_PAGESIZE);
 	void *map_addr;
 
-	map_size = sysconf(_SC_PAGESIZE);
-	fd = open("/dev/zero", O_RDWR);
-	if (fd == -1) {
-		printf("Failed to open /dev/zero: %s (%d)\n",
-		       strerror(errno),
-		       errno);
+	if (map_size <= 0) {
+		puts("Failed to determine the page size");
 		return PTS_UNRESOLVED;
 	}
 
-	map_addr = mmap(NULL, map_size, PROT_NONE, MAP_PRIVATE, fd, 0);
+	map_addr = mmap(NULL, (size_t)map_size, PROT_NONE,
+			MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (map_addr == MAP_FAILED) {
 		printf("Failed to map memory: %s (%d)\n",
 		       strerror(errno),
 		       errno);
-		close(fd);
 		return PTS_UNRESOLVED;
 	}
 
-	close(fd);
-
-	rc = munmap(map_addr, map_size);
+	rc = munmap(map_addr, (size_t)map_size);
 	if (rc != 0) {
 		printf("Failed to unmap memory: %s (%d)\n",
 		       strerror(errno),
 		       errno);
-		close(fd);
 		return PTS_UNRESOLVED;
 	}
 
-	rc = munmap(map_addr, map_size);
+	rc = munmap(map_addr, (size_t)map_size);
 	if (rc != 0) {
 		printf("Test FAILED " TNAME " Error at munmap(): %s (%d)\n",
 		       strerror(errno),
