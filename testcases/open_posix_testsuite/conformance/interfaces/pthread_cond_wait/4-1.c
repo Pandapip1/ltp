@@ -14,326 +14,158 @@
  * with this program; if not, write the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
- * This sample test aims to check the following assertion:
- * The function does not return an error code of EINTR
-
- * The steps are:
- *
- * -> Create a thread which wait in a condition for a small time.
- * -> Another thread will signal this condition from time to time.
- * -> Another thread which loops on sending a signal to the first thread.
- *
  */
 
+/* Deliver SIGUSR1 during pthread_cond_wait() and check every return for EINTR. */
 
- /********************************************************************************************/
-/****************************** standard includes *****************************************/
-/********************************************************************************************/
+#include <errno.h>
+#include <poll.h>
 #include <pthread.h>
-#include <stdarg.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
-#include <semaphore.h>
-#include <errno.h>
-#include <signal.h>
-#include <time.h>
+#include "posixtest.h"
 
-/********************************************************************************************/
-/******************************   Test framework   *****************************************/
-/********************************************************************************************/
-#include "../testfrmw/testfrmw.h"
-#include "../testfrmw/testfrmw.c"
- /* This header is responsible for defining the following macros:
-  * UNRESOLVED(ret, descr);
-  *    where descr is a description of the error and ret is an int (error code for example)
-  * FAILED(descr);
-  *    where descr is a short text saying why the test has failed.
-  * PASSED();
-  *    No parameter.
-  *
-  * Both three macros shall terminate the calling process.
-  * The testcase shall not terminate in any other maneer.
-  *
-  * The other file defines the functions
-  * void output_init()
-  * void output(char * string, ...)
-  *
-  * Those may be used to output information.
-  */
+enum { ROUNDS = 32 };
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
+static unsigned int completed;
+static int ready[2];
+static volatile sig_atomic_t signal_fd;
+static sigset_t signals;
 
-/********************************************************************************************/
-/********************************** Configuration ******************************************/
-/********************************************************************************************/
-#define WITH_SYNCHRO
-#ifndef VERBOSE
-#define VERBOSE 2
-#endif
-
-#define INTERVAL (700)		/* ns, frequency (actually, period) for the condition signaling */
-
-/********************************************************************************************/
-/***********************************    Test case   *****************************************/
-/********************************************************************************************/
-
-static char do_it = 1;
-static char woken = 0;
-static unsigned long count_cnd_sig = 0, count_cnd_wup = 0;
-#ifdef WITH_SYNCHRO
-static sem_t semsig1;
-static sem_t semsig2;
-static unsigned long count_sig = 0;
-#endif
-
-static sigset_t usersigs;
-
-typedef struct {
-	int sig;
-#ifdef WITH_SYNCHRO
-	sem_t *sem;
-#endif
-} thestruct;
-
-static struct {
-	pthread_mutex_t mtx;
-	pthread_cond_t cnd;
-} data;
-
-/* the following function keeps on sending the signal to the process */
-static void *sendsig(void *arg)
+static void check(int err, const char *operation)
 {
-	thestruct *thearg = (thestruct *) arg;
-	int ret;
-	pid_t process;
-
-	process = getpid();
-
-	/* We block the signals SIGUSR1 and SIGUSR2 for this THREAD */
-	ret = pthread_sigmask(SIG_BLOCK, &usersigs, NULL);
-	if (ret != 0) {
-		UNRESOLVED(ret,
-			   "Unable to block SIGUSR1 and SIGUSR2 in signal thread");
+	if (err != 0) {
+		fprintf(stderr, "%s failed (%d)\n", operation, err);
+		exit(PTS_UNRESOLVED);
 	}
+}
 
-	while (do_it) {
-#ifdef WITH_SYNCHRO
-		if ((ret = sem_wait(thearg->sem))) {
-			UNRESOLVED(errno, "Sem_wait in sendsig");
+static void acknowledge(int sig PTS_ATTRIBUTE_UNUSED)
+{
+	int saved_errno = errno;
+	const char byte = 1;
+
+	if (write(signal_fd, &byte, 1) != 1)
+		_exit(PTS_UNRESOLVED);
+	errno = saved_errno;
+}
+
+static void read_byte(int fd, const char *operation)
+{
+	struct pollfd pfd = {fd, POLLIN, 0};
+	char byte;
+
+	if (poll(&pfd, 1, 5000) != 1 || !(pfd.revents & POLLIN) ||
+	    read(fd, &byte, 1) != 1)
+		check(-1, operation);
+}
+
+static void wait_for_signals(void)
+{
+	const char byte = 1;
+
+	check(pthread_sigmask(SIG_UNBLOCK, &signals, NULL), "pthread_sigmask");
+	check(pthread_mutex_lock(&mutex), "pthread_mutex_lock");
+	for (unsigned int round = 0; round < ROUNDS; round++) {
+		if (write(ready[1], &byte, 1) != 1)
+			check(-1, "write readiness");
+		while (completed == round) {
+			int error = pthread_cond_wait(&condition, &mutex);
+
+			if (error == EINTR) {
+				puts("pthread_cond_wait returned EINTR");
+				exit(PTS_FAIL);
+			}
+			check(error, "pthread_cond_wait");
 		}
-		count_sig++;
-#endif
-
-		ret = kill(process, thearg->sig);
-		if (ret != 0) {
-			UNRESOLVED(errno, "Kill in sendsig");
-		}
-
 	}
+	check(pthread_mutex_unlock(&mutex), "pthread_mutex_unlock");
+}
 
+struct controller {
+	int command;
+	int delivery;
+};
+
+static void *deliver_signals(void *arg)
+{
+	const struct controller *controller = arg;
+	const char byte = 1;
+
+	for (unsigned int round = 0; round < ROUNDS; round++) {
+		read_byte(ready[0], "waiter readiness");
+		/* The waiter announced readiness with the mutex locked. It
+		 * releases the mutex in pthread_cond_wait() before we get here. */
+		check(pthread_mutex_lock(&mutex), "pthread_mutex_lock");
+		if (write(controller->command, &byte, 1) != 1)
+			check(-1, "request signal");
+		read_byte(controller->delivery, "signal delivery");
+		completed++;
+		check(pthread_cond_signal(&condition), "pthread_cond_signal");
+		check(pthread_mutex_unlock(&mutex), "pthread_mutex_unlock");
+	}
 	return NULL;
 }
 
-/* Next are the signal handlers. */
-/* This one is registered for signal SIGUSR1 */
-static void sighdl1(int sig PTS_ATTRIBUTE_UNUSED)
-{
-#ifdef WITH_SYNCHRO
-	if (sem_post(&semsig1)) {
-		UNRESOLVED(errno, "Sem_post in signal handler 1");
-	}
-#endif
-}
-
-/* This one is registered for signal SIGUSR2 */
-static void sighdl2(int sig PTS_ATTRIBUTE_UNUSED)
-{
-#ifdef WITH_SYNCHRO
-	if (sem_post(&semsig2)) {
-		UNRESOLVED(errno, "Sem_post in signal handler 2");
-	}
-#endif
-}
-
-/* The following function will wait on the cond
- * it does check that no error code of EINTR is returned */
-static void *waiter(void *arg PTS_ATTRIBUTE_UNUSED)
-{
-	int ret;
-
-	/* We don't block the signals SIGUSR1 and SIGUSR2 for this THREAD */
-	ret = pthread_sigmask(SIG_UNBLOCK, &usersigs, NULL);
-	if (ret != 0) {
-		UNRESOLVED(ret,
-			   "Unable to unblock SIGUSR1 and SIGUSR2 in worker thread");
-	}
-
-	ret = pthread_mutex_lock(&(data.mtx));
-	if (ret != 0) {
-		UNRESOLVED(ret, "Unable to lock mutex in waiter thread");
-	}
-
-	do {
-		ret = pthread_cond_wait(&(data.cnd), &(data.mtx));
-		count_cnd_wup++;
-	} while ((ret == 0) && (do_it != 0));
-
-	if (ret == EINTR) {
-		FAILED("pthread_cond_wait returned EINTR");
-	}
-
-	if (ret != 0) {
-		UNRESOLVED(ret,
-			   "pthread_cond_wait returned an unexpected error");
-	}
-
-	woken++;
-
-	ret = pthread_mutex_unlock(&(data.mtx));
-	if (ret != 0) {
-		UNRESOLVED(ret, "Unable to unlock mutex in waiter thread");
-	}
-
-	return NULL;
-}
-
-/* The next function will signal the condition at periodic interval */
-static void *worker(void *arg PTS_ATTRIBUTE_UNUSED)
-{
-	int ret = 0;
-
-	struct timespec ts, tsrem;
-	//initialisation is needed
-	ts.tv_sec = 0;
-
-	/* We block the signals SIGUSR1 and SIGUSR2 for this THREAD */
-	ret = pthread_sigmask(SIG_BLOCK, &usersigs, NULL);
-	if (ret != 0) {
-		UNRESOLVED(ret,
-			   "Unable to block SIGUSR1 and SIGUSR2 in signal thread");
-	}
-
-	ts.tv_sec = 0;
-	ts.tv_nsec = INTERVAL;
-	while (ts.tv_nsec >= 1000000000) {
-		ts.tv_nsec -= 1000000000;
-		ts.tv_sec += 1;
-	}
-
-	while (woken == 0) {
-		tsrem.tv_sec = ts.tv_sec;
-		tsrem.tv_nsec = ts.tv_nsec;
-
-		do {
-			ret = nanosleep(&tsrem, &tsrem);
-		}
-		while ((ret != 0) && (errno == EINTR));
-
-		ret = pthread_cond_signal(&(data.cnd));
-		if (ret != 0) {
-			UNRESOLVED(ret, "Failed to signal the condition");
-		}
-		count_cnd_sig++;
-	}
-
-	return NULL;
-}
-
-/* Main function */
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	int ret;
-	pthread_t th_waiter, th_worker, th_sig1, th_sig2;
-	thestruct arg1, arg2;
-	struct sigaction sa;
+	pthread_t thread;
+	struct sigaction action = {0};
+	int command[2], delivery[2], status;
+	pid_t sender, waiter;
+	struct controller controller;
 
-	output_init();
+	/* Bound the test even if a broken wait never releases the mutex. */
+	if (signal(SIGALRM, SIG_DFL) == SIG_ERR)
+		check(errno, "signal SIGALRM");
+	check(sigemptyset(&signals), "sigemptyset");
+	check(sigaddset(&signals, SIGALRM), "sigaddset SIGALRM");
+	check(pthread_sigmask(SIG_UNBLOCK, &signals, NULL), "pthread_sigmask");
+	alarm(30);
 
-	/* We need to register the signal handlers for the PROCESS */
-	sigemptyset(&sa.sa_mask);
-	sa.sa_flags = 0;
-	sa.sa_handler = sighdl1;
-	if ((ret = sigaction(SIGUSR1, &sa, NULL))) {
-		UNRESOLVED(ret, "Unable to register signal handler1");
+	check(sigemptyset(&signals), "sigemptyset");
+	check(sigaddset(&signals, SIGUSR1), "sigaddset SIGUSR1");
+	check(pthread_sigmask(SIG_BLOCK, &signals, NULL), "pthread_sigmask");
+	check(pipe(ready), "pipe readiness");
+	check(pipe(delivery), "pipe delivery");
+	check(pipe(command), "pipe commands");
+	signal_fd = delivery[1];
+	action.sa_handler = acknowledge;
+	check(sigfillset(&action.sa_mask), "sigfillset");
+	check(sigaction(SIGUSR1, &action, NULL), "sigaction");
+	/* Use process-directed delivery. Only the waiter unblocks SIGUSR1. */
+	waiter = getpid();
+	sender = fork();
+	if (sender < 0)
+		check(errno, "fork");
+	if (sender == 0) {
+		close(command[1]);
+		for (unsigned int round = 0; round < ROUNDS; round++) {
+			read_byte(command[0], "signal request");
+			if (kill(waiter, SIGUSR1) == -1)
+				_exit(PTS_UNRESOLVED);
+		}
+		_exit(PTS_PASS);
 	}
-	sa.sa_handler = sighdl2;
-	if ((ret = sigaction(SIGUSR2, &sa, NULL))) {
-		UNRESOLVED(ret, "Unable to register signal handler2");
-	}
+	close(command[0]);
+	controller.command = command[1];
+	controller.delivery = delivery[0];
+	check(pthread_create(&thread, NULL, deliver_signals, &controller),
+	      "pthread_create");
 
-	/* We prepare a signal set which includes SIGUSR1 and SIGUSR2 */
-	sigemptyset(&usersigs);
-	ret = sigaddset(&usersigs, SIGUSR1);
-	ret |= sigaddset(&usersigs, SIGUSR2);
-	if (ret != 0) {
-		UNRESOLVED(ret, "Unable to add SIGUSR1 or 2 to a signal set");
-	}
+	wait_for_signals();
 
-	/* We now block the signals SIGUSR1 and SIGUSR2 for this THREAD */
-	ret = pthread_sigmask(SIG_BLOCK, &usersigs, NULL);
-	if (ret != 0) {
-		UNRESOLVED(ret,
-			   "Unable to block SIGUSR1 and SIGUSR2 in main thread");
-	}
-#ifdef WITH_SYNCHRO
-	if (sem_init(&semsig1, 0, 1)) {
-		UNRESOLVED(errno, "Semsig1  init");
-	}
-	if (sem_init(&semsig2, 0, 1)) {
-		UNRESOLVED(errno, "Semsig2  init");
-	}
-#endif
-
-	if ((ret = pthread_create(&th_waiter, NULL, waiter, NULL))) {
-		UNRESOLVED(ret, "Waiter thread creation failed");
-	}
-
-	if ((ret = pthread_create(&th_worker, NULL, worker, NULL))) {
-		UNRESOLVED(ret, "Worker thread creation failed");
-	}
-
-	arg1.sig = SIGUSR1;
-	arg2.sig = SIGUSR2;
-#ifdef WITH_SYNCHRO
-	arg1.sem = &semsig1;
-	arg2.sem = &semsig2;
-#endif
-
-	if ((ret = pthread_create(&th_sig1, NULL, sendsig, (void *)&arg1))) {
-		UNRESOLVED(ret, "Signal 1 sender thread creation failed");
-	}
-	if ((ret = pthread_create(&th_sig2, NULL, sendsig, (void *)&arg2))) {
-		UNRESOLVED(ret, "Signal 2 sender thread creation failed");
-	}
-
-	/* Let's wait for a while now */
-	sleep(1);
-
-	/* Now stop the threads and join them */
-	do {
-		do_it = 0;
-	}
-	while (do_it);
-
-	if ((ret = pthread_join(th_sig1, NULL))) {
-		UNRESOLVED(ret, "Signal 1 sender thread join failed");
-	}
-	if ((ret = pthread_join(th_sig2, NULL))) {
-		UNRESOLVED(ret, "Signal 2 sender thread join failed");
-	}
-	if ((ret = pthread_join(th_waiter, NULL))) {
-		UNRESOLVED(ret, "Waiter thread join failed");
-	}
-	if ((ret = pthread_join(th_worker, NULL))) {
-		UNRESOLVED(ret, "Worker thread join failed");
-	}
-#if VERBOSE > 0
-	output("Test executed successfully.\n");
-	output("  Condition was signaled %d times.\n", count_cnd_sig);
-	output("  pthread_cond_wait exited %d times.\n", count_cnd_wup);
-#ifdef WITH_SYNCHRO
-	output("  %d signals were sent meanwhile.\n", count_sig);
-#endif
-#endif
-	PASSED;
+	check(pthread_join(thread, NULL), "pthread_join");
+	close(command[1]);
+	if (waitpid(sender, &status, 0) != sender ||
+	    !WIFEXITED(status) || WEXITSTATUS(status) != PTS_PASS)
+		check(-1, "signal sender");
+	alarm(0);
+	puts("Test passed");
+	return PTS_PASS;
 }
