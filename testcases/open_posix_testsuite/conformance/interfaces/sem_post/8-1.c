@@ -112,17 +112,26 @@ static int child_fn(int priority, int id)
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-#ifndef _POSIX_PRIORITY_SCHEDULING
-	printf("_POSIX_PRIORITY_SCHEDULING not defined\n");
-	return PTS_UNTESTED;
-#endif
 	sem_t *sem, *sem_1;
+	long priority_scheduling;
 	int val;
 	int priority;
 	pid_t c_1, c_2, c_3, ret_pid;
 	int retval = PTS_UNRESOLVED;
 	int status;
 	struct timespec sync_wait_ts = {0, 100000};
+
+	errno = 0;
+	priority_scheduling = sysconf(_SC_PRIORITY_SCHEDULING);
+	if (priority_scheduling == -1 && errno == 0) {
+		printf("Process priority scheduling is not supported\n");
+		return PTS_UNSUPPORTED;
+	}
+	if (priority_scheduling <= 0) {
+		fprintf(stderr, "sysconf(_SC_PRIORITY_SCHEDULING): %ld (errno %d)\n",
+			priority_scheduling, errno);
+		return PTS_UNRESOLVED;
+	}
 
 	snprintf(semname, sizeof(semname), "/" TEST "_%d", getpid());
 

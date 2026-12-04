@@ -19,4 +19,5 @@ sched_setscheduler/17-4.c	sporadic-server
 sched_setscheduler/19-2.c	sporadic-server
 sched_setscheduler/19-3.c	sporadic-server
 sched_setscheduler/19-4.c	sporadic-server
+sem_post/8-1.c	priority-scheduling
 timer_create/11-1.c	thread-cputime
