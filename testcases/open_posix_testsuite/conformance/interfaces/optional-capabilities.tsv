@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Fixture path relative to interfaces<TAB>runtime capability expression
 # | means any listed capability is sufficient.
+aio_read/8-1.c	asynchronous-io|prioritized-io
 clock_getres/8-1.c	thread-cputime
 pthread_create/11-1.c	thread-cputime
 pthread_create/1-6.c	thread-priority-scheduling

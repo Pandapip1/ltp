@@ -31,27 +31,68 @@
 #include <aio.h>
 
 #include "posixtest.h"
+#include "tempfile.h"
 
 #define TNAME "aio_read/8-1.c"
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
-	struct aiocb aiocb;
+	struct aiocb aiocb = {0};
+	char path[PATH_MAX], byte;
+	long aio, priority;
+	int fd, result, error;
 
-	if (sysconf(_SC_ASYNCHRONOUS_IO) < 200112L)
+	errno = 0;
+	aio = sysconf(_SC_ASYNCHRONOUS_IO);
+	if (aio == -1 && errno == 0)
 		return PTS_UNSUPPORTED;
-
-	if (sysconf(_SC_PRIORITIZED_IO) < 200112L)
-		return PTS_UNTESTED;
-
-	memset(&aiocb, 0, sizeof(struct aiocb));
-	aiocb.aio_reqprio = -1;
-
-	if (aio_read(&aiocb) != -1) {
-		printf(TNAME " aio_read() should fail!\n");
-		exit(PTS_FAIL);
+	if (aio <= 0) {
+		fprintf(stderr, TNAME " invalid asynchronous I/O option: %ld (errno %d)\n",
+		        aio, errno);
+		return PTS_UNRESOLVED;
 	}
 
-	printf("Test PASSED\n");
+	errno = 0;
+	priority = sysconf(_SC_PRIORITIZED_IO);
+	if (priority == -1 && errno == 0)
+		return PTS_UNSUPPORTED;
+	if (priority <= 0) {
+		fprintf(stderr, TNAME " invalid prioritized I/O option: %ld (errno %d)\n",
+		        priority, errno);
+		return PTS_UNRESOLVED;
+	}
+
+	PTS_GET_TMP_FILENAME(path, "pts_aio_read_8_1");
+	fd = open(path, O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
+	if (fd < 0) {
+		perror("open");
+		return PTS_UNRESOLVED;
+	}
+
+	aiocb.aio_fildes = fd;
+	aiocb.aio_buf = &byte;
+	aiocb.aio_nbytes = 1;
+	aiocb.aio_sigevent.sigev_notify = SIGEV_NONE;
+	aiocb.aio_reqprio = -1;
+	errno = 0;
+	result = aio_read(&aiocb);
+	error = errno;
+
+	if (result != -1) {
+		/* Keep the control block and buffer alive until the unexpected
+		 * request completes. */
+		const struct aiocb *pending = &aiocb;
+		while (aio_error(&aiocb) == EINPROGRESS)
+			aio_suspend(&pending, 1, NULL);
+		aio_return(&aiocb);
+	}
+	close(fd);
+	unlink(path);
+
+	if (result != -1 || error == 0) {
+		fprintf(stderr, TNAME " aio_read did not reject a negative priority with errno\n");
+		return PTS_FAIL;
+	}
+	puts("Test PASSED");
 	return PTS_PASS;
 }
