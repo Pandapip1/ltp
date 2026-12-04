@@ -9,72 +9,70 @@
  *
  * Steps:
  * 1.  Set up a timer
- * 2.  Call execl to sleep for a few seconds
- * 3.  If timer does not interrupt the execl, it will return success.
- *     If it does interrupt, or if execl fails, return failure.
+ * 2.  Exec the same test executable in its observation mode.
+ * 3.  The new image waits past the original expiry with SIGALRM unblocked.
+ *     An inherited timer terminates the process and fails the test.
  *
  * For this test, signal SIGTOTEST will be used, clock CLOCK_REALTIME
  * will be used.
  */
 
+#include <errno.h>
 #include <time.h>
 #include <signal.h>
 #include <stdio.h>
 #include <unistd.h>
-#include <stdlib.h>
+#include <string.h>
 #include "posixtest.h"
 
 #define SIGTOTEST SIGALRM
 #define TIMERSEC 2
-#define SLEEPDELTA 3
-#define ACCEPTABLEDELTA 1
+#define OBSERVE_ARG "observe-timer-after-exec"
 
-static void handler(int signo PTS_ATTRIBUTE_UNUSED)
+int test_main(int argc, char **argv)
 {
-	printf("Caught signal\n");
-}
-
-int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
-{
-	struct sigevent ev;
-	struct sigaction act;
+	struct sigevent ev = {0};
+	struct sigaction act = {0};
+	sigset_t signals;
 	timer_t tid;
-	struct itimerspec its;
+	struct itimerspec its = {0};
+
+	if (argc == 2 && strcmp(argv[1], OBSERVE_ARG) == 0) {
+		struct timespec remaining = {TIMERSEC + 1, 0};
+
+		while (nanosleep(&remaining, &remaining) == -1) {
+			if (errno == EINTR)
+				continue;
+			perror("nanosleep after exec");
+			return PTS_UNRESOLVED;
+		}
+		printf("Test PASSED\n");
+		return PTS_PASS;
+	}
+
+	act.sa_handler = SIG_DFL;
+	if (sigemptyset(&act.sa_mask) == -1 ||
+	    sigaction(SIGTOTEST, &act, NULL) == -1 ||
+	    sigemptyset(&signals) == -1 ||
+	    sigaddset(&signals, SIGTOTEST) == -1 ||
+	    sigprocmask(SIG_UNBLOCK, &signals, NULL) == -1) {
+		perror("Prepare the timer signal");
+		return PTS_UNRESOLVED;
+	}
 
 	ev.sigev_notify = SIGEV_SIGNAL;
 	ev.sigev_signo = SIGTOTEST;
-
-	act.sa_handler = handler;
-	act.sa_flags = 0;
-
-	its.it_interval.tv_sec = 0;
-	its.it_interval.tv_nsec = 0;
 	its.it_value.tv_sec = TIMERSEC;
-	its.it_value.tv_nsec = 0;
-
-	if (sigemptyset(&act.sa_mask) == -1) {
-		perror("Error calling sigemptyset\n");
+	if (timer_create(CLOCK_REALTIME, &ev, &tid) == -1) {
+		perror("timer_create");
 		return PTS_UNRESOLVED;
 	}
-	if (sigaction(SIGTOTEST, &act, 0) == -1) {
-		perror("Error calling sigaction\n");
-		return PTS_UNRESOLVED;
-	}
-
-	if (timer_create(CLOCK_REALTIME, &ev, &tid) != 0) {
-		perror("timer_create() did not return success\n");
+	if (timer_settime(tid, 0, &its, NULL) == -1) {
+		perror("timer_settime");
 		return PTS_UNRESOLVED;
 	}
 
-	if (timer_settime(tid, 0, &its, NULL) != 0) {
-		perror("timer_settime() did not return success\n");
-		return PTS_UNRESOLVED;
-	}
-
-	if (execl("/bin/sleep", "sleep", "3", NULL) == -1) {
-		printf("Test FAILED\n");
-		return PTS_FAIL;
-	}
-
+	execlp(argv[0], argv[0], OBSERVE_ARG, (char *)NULL);
+	perror("execlp");
 	return PTS_FAIL;
 }
