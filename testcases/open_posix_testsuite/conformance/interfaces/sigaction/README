@@ -7,9 +7,18 @@ where I want to do the same simple operation on each signal.
 Templates are in the templates directory, and are of the form
 template_ASSERTIONID-count.in
 
-gentest.pl will generate a ASSERTIONID-COUNT.c for each signal specified
+gentests.pl will generate a ASSERTIONID-COUNT.c for each signal specified
 in the POSIX definition of required signals where %%MYSIG%% is replaced
 with the signal name.
+
+Run `perl gentests.pl --update-4-25` in this directory to regenerate
+only cases from template_4-1.in and template_25-1.in. The manifest
+generated-4-25.txt records each file's effective signal and marks
+hand-maintained cases as keep. Those cases are never overwritten, even
+in a full generation run.
+
+Run `perl gentests.pl --check-4-25` to check the tracked output. This
+command reports missing or stale generated files without writing them.
 
 << Misc thoughts >>
 

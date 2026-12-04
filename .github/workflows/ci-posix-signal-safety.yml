@@ -17,6 +17,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check sigaction generated fixtures
+        working-directory: testcases/open_posix_testsuite/conformance/interfaces/sigaction
+        run: perl gentests.pl --check-4-25
       - uses: actions/checkout@v4
         with:
           repository: 3webs-org/spicule
