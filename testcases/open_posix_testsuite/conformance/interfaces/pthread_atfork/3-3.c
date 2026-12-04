@@ -77,12 +77,55 @@
 /*****************************    Test case   *********************************/
 /******************************************************************************/
 
-static volatile char do_it = 1;
+#ifdef __clang__
+#define LOCK_ATTRIBUTE(...) __attribute__((__VA_ARGS__))
+#else
+#define LOCK_ATTRIBUTE(...)
+#endif
+
+struct LOCK_ATTRIBUTE(capability("mutex")) stop_mutex {
+	pthread_mutex_t mutex;
+};
+
+static struct stop_mutex run_lock = { PTHREAD_MUTEX_INITIALIZER };
+static int running LOCK_ATTRIBUTE(guarded_by(run_lock)) = 1;
+
+static void lock_running(void) LOCK_ATTRIBUTE(acquire_capability(run_lock))
+	LOCK_ATTRIBUTE(no_thread_safety_analysis);
+static void lock_running(void)
+{
+	int ret = pthread_mutex_lock(&run_lock.mutex);
+
+	if (ret)
+		UNRESOLVED(ret, "Unable to lock the stop state");
+}
+
+static void unlock_running(void) LOCK_ATTRIBUTE(release_capability(run_lock))
+	LOCK_ATTRIBUTE(no_thread_safety_analysis);
+static void unlock_running(void)
+{
+	int ret = pthread_mutex_unlock(&run_lock.mutex);
+
+	if (ret)
+		UNRESOLVED(ret, "Unable to unlock the stop state");
+}
+
+static int keep_running(void)
+{
+	int value;
+
+	lock_running();
+	value = running;
+	unlock_running();
+	return value;
+}
+
 static unsigned long count_ope = 0;
 #ifdef WITH_SYNCHRO
 static sem_t semsig1;
 static sem_t semsig2;
-static unsigned long count_sig = 0;
+static volatile sig_atomic_t received1, received2;
+static int handled1, handled2;
 #endif
 
 static sigset_t usersigs;
@@ -91,6 +134,7 @@ typedef struct {
 	int sig;
 #ifdef WITH_SYNCHRO
 	sem_t *sem;
+	unsigned long sent;
 #endif
 } thestruct;
 
@@ -111,14 +155,17 @@ static void *sendsig(void *arg)
 			   "Unable to block SIGUSR1 and SIGUSR2 in signal thread");
 	}
 
-	while (do_it) {
+	while (keep_running()) {
 #ifdef WITH_SYNCHRO
 
 		if ((ret = sem_wait(thearg->sem))) {
 			UNRESOLVED(errno, "Sem_wait in sendsig");
 		}
 
-		count_sig++;
+		if (!keep_running())
+			break;
+
+		thearg->sent++;
 #endif
 
 		ret = kill(process, thearg->sig);
@@ -138,9 +185,7 @@ static void sighdl1(int sig PTS_ATTRIBUTE_UNUSED)
 {
 #ifdef WITH_SYNCHRO
 
-	if (sem_post(&semsig1)) {
-		UNRESOLVED(errno, "Sem_post in signal handler 1");
-	}
+	received1 = 1;
 #endif
 }
 
@@ -149,9 +194,7 @@ static void sighdl2(int sig PTS_ATTRIBUTE_UNUSED)
 {
 #ifdef WITH_SYNCHRO
 
-	if (sem_post(&semsig2)) {
-		UNRESOLVED(errno, "Sem_post in signal handler 2");
-	}
+	received2 = 1;
 #endif
 }
 
@@ -170,7 +213,7 @@ static void child(void)
 	return;
 }
 
-/* Test function -- calls pthread_setschedparam() and checks that EINTR is never returned. */
+/* Registers fork handlers and checks that pthread_atfork() never returns EINTR. */
 static void *test(void *arg PTS_ATTRIBUTE_UNUSED)
 {
 	int ret = 0;
@@ -183,7 +226,7 @@ static void *test(void *arg PTS_ATTRIBUTE_UNUSED)
 			   "Unable to unblock SIGUSR1 and SIGUSR2 in worker thread");
 	}
 
-	while (do_it) {
+	while (keep_running()) {
 		count_ope++;
 		ret = pthread_atfork(prepare, parent, child);
 
@@ -191,6 +234,22 @@ static void *test(void *arg PTS_ATTRIBUTE_UNUSED)
 			FAILED("EINTR was returned");
 		}
 
+#ifdef WITH_SYNCHRO
+		/* Each sender waits for this acknowledgment before sending
+		 * again. The handlers only record delivery. */
+		if (received1) {
+			received1 = 0;
+			handled1 = 1;
+			if (sem_post(&semsig1))
+				UNRESOLVED(errno, "Unable to acknowledge SIGUSR1");
+		}
+		if (received2) {
+			received2 = 0;
+			handled2 = 1;
+			if (sem_post(&semsig2))
+				UNRESOLVED(errno, "Unable to acknowledge SIGUSR2");
+		}
+#endif
 	}
 
 	return NULL;
@@ -200,7 +259,7 @@ static void *test(void *arg PTS_ATTRIBUTE_UNUSED)
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
 	int ret;
-	pthread_t th_work, th_sig1, th_sig2, me;
+	pthread_t th_work, th_sig1, th_sig2;
 	thestruct arg1, arg2;
 
 	struct sigaction sa;
@@ -251,9 +310,7 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	}
 #endif
 
-	me = pthread_self();
-
-	if ((ret = pthread_create(&th_work, NULL, test, &me))) {
+	if ((ret = pthread_create(&th_work, NULL, test, NULL))) {
 		UNRESOLVED(ret, "Worker thread creation failed");
 	}
 
@@ -261,7 +318,9 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	arg2.sig = SIGUSR2;
 #ifdef WITH_SYNCHRO
 	arg1.sem = &semsig1;
+	arg1.sent = 0;
 	arg2.sem = &semsig2;
+	arg2.sent = 0;
 #endif
 
 	if ((ret = pthread_create(&th_sig1, NULL, sendsig, (void *)&arg1))) {
@@ -275,11 +334,14 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	/* Let's wait for a while now */
 	sleep(1);
 
-	/* Now stop the threads and join them */
-	do {
-		do_it = 0;
-	}
-	while (do_it);
+	/* Release either sender even if no handler posts its semaphore again. */
+	lock_running();
+	running = 0;
+	unlock_running();
+#ifdef WITH_SYNCHRO
+	if (sem_post(&semsig1) || sem_post(&semsig2))
+		UNRESOLVED(errno, "Unable to wake signal sender for shutdown");
+#endif
 
 	if ((ret = pthread_join(th_sig1, NULL))) {
 		UNRESOLVED(ret, "Signal 1 sender thread join failed");
@@ -292,13 +354,22 @@ int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 	if ((ret = pthread_join(th_work, NULL))) {
 		UNRESOLVED(ret, "Worker thread join failed");
 	}
+#ifdef WITH_SYNCHRO
+	if (!handled1 || !handled2) {
+		output("Signals handled: SIGUSR1=%d, SIGUSR2=%d\n",
+		       (int)handled1, (int)handled2);
+		FAILED("Worker did not handle both signals during the test");
+	}
+#endif
+	if (!count_ope)
+		FAILED("Worker did not call pthread_atfork during the test");
 #if VERBOSE > 0
 	output("Test executed successfully.\n");
 
-	output("  %d operations.\n", count_ope);
+	output("  %lu operations.\n", count_ope);
 
 #ifdef WITH_SYNCHRO
-	output("  %d signals were sent meanwhile.\n", count_sig);
+	output("  %lu signals were sent meanwhile.\n", arg1.sent + arg2.sent);
 
 #endif
 #endif
