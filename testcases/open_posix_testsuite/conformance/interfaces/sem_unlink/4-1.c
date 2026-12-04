@@ -6,37 +6,52 @@
     source tree.
  */
 
-/*
- * Trying to unlink a semaphore which it doesn't exist.  It give an ERROR:
- * ENOENT.
- */
+/* Removing a known absent semaphore name must fail with ENOENT. */
 
-#include <stdio.h>
 #include <errno.h>
-#include <unistd.h>
-#include <semaphore.h>
-#include <sys/stat.h>
 #include <fcntl.h>
+#include <semaphore.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "posixtest.h"
-
-#define TEST "4-1"
-#define FUNCTION "sem_unlink"
-#define ERROR_PREFIX "unexpected error: " FUNCTION " " TEST ": "
 
 int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
 {
+	char name[16];
+	sem_t *sem;
+	int length, result, error;
 
-	char semname[28];
+	length = snprintf(name, sizeof(name), "/su41%08lx",
+			  (unsigned long)getpid() & 0xffffffffUL);
+	if (length < 0 || (size_t)length >= sizeof(name)) {
+		puts("Could not format the semaphore name");
+		return PTS_UNRESOLVED;
+	}
+	sem = sem_open(name, O_CREAT | O_EXCL, (mode_t)0600, 1U);
+	if (sem == SEM_FAILED) {
+		perror("sem_open");
+		return PTS_UNRESOLVED;
+	}
+	if (sem_unlink(name) != 0) {
+		perror("initial sem_unlink");
+		sem_close(sem);
+		return PTS_UNRESOLVED;
+	}
 
-	sprintf(semname, "/" FUNCTION "_" TEST "_%d", getpid());
-
-	sem_unlink(semname);
-
-	if (errno == ENOENT) {
-		puts("TEST PASSED");
-		return PTS_PASS;
-	} else {
-		puts("TEST FAILED: semaphore does exist");
+	/* Keep the old object open. Its name is still absent. */
+	errno = 0;
+	result = sem_unlink(name);
+	error = errno;
+	if (sem_close(sem) != 0) {
+		perror("sem_close");
+		return PTS_UNRESOLVED;
+	}
+	if (result != -1 || error != ENOENT) {
+		printf("sem_unlink returned %d with errno %d, expected -1/ENOENT\n",
+		       result, error);
 		return PTS_FAIL;
 	}
+	puts("TEST PASSED");
+	return PTS_PASS;
 }

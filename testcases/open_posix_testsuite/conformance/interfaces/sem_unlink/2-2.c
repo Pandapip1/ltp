@@ -14,238 +14,177 @@
 * with this program; if not, write the Free Software Foundation, Inc.,
 * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-* This sample test aims to check the following assertion:
-*
-*  Destruction of the semaphore is postponed until all processes which were using
-* the semaphore have called sem_close, _exit or exec.
-
-* The steps are:
-* -> Create a named semaphore with value = 0.
-* -> create 3 processes. Each call sem_wait, then sem_post, then sem_close/_exit/exec
-* -> the main process unlinks the semaphore, the posts it and close it.
-* -> Check all child processes have returned successfully.
-
-* The test fails if a semaphore operation returns an error in one of the children.
-
 */
 
+/* Each child opens the semaphore before the parent removes its name. Its
+ * open reference must remain usable until sem_close(), _exit() or exec. */
 
-/******************************************************************************/
-/*************************** standard includes ********************************/
-/******************************************************************************/
-#include <pthread.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-
-#include <semaphore.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <semaphore.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
+#include "posixtest.h"
 
-/******************************************************************************/
-/***************************   Test framework   *******************************/
-/******************************************************************************/
-#include "../testfrmw/testfrmw.h"
-#include "../testfrmw/testfrmw.c"
-/* This header is responsible for defining the following macros:
- * UNRESOLVED(ret, descr);
- *    where descr is a description of the error and ret is an int
- *   (error code for example)
- * FAILED(descr);
- *    where descr is a short text saying why the test has failed.
- * PASSED();
- *    No parameter.
- *
- * Both three macros shall terminate the calling process.
- * The testcase shall not terminate in any other maneer.
- *
- * The other file defines the functions
- * void output_init()
- * void output(char * string, ...)
- *
- * Those may be used to output information.
- */
+enum child_mode { CHILD_CLOSE, CHILD_EXIT, CHILD_EXEC, CHILD_COUNT };
+#define EXEC_DONE 42
 
-/******************************************************************************/
-/**************************** Configuration ***********************************/
-/******************************************************************************/
-#ifndef VERBOSE
-#define VERBOSE 1
-#endif
-
-#define SEM_NAME  "/sem_unlink_2_2"
-
-/******************************************************************************/
-/***************************    Test case   ***********************************/
-/******************************************************************************/
-
-/* Operations common to all processes on the semaphore*/
-static sem_t *common()
+static void run_child(enum child_mode mode, const char *name, int ready,
+		      char *program)
 {
-	int ret;
+	sigset_t alarm_set;
+	unsigned char byte = mode;
 	sem_t *sem;
+	ssize_t written;
+	int result;
 
-	/* Reconnect to the semaphore */
-	sem = sem_open(SEM_NAME, 0);
-
-	if (sem == SEM_FAILED) {
-		UNRESOLVED(errno, "Failed to reconnect the semaphore");
-	}
-
-	/* block until the semaphore is posted */
+	sem = sem_open(name, 0);
+	if (sem == SEM_FAILED)
+		_exit(PTS_UNRESOLVED);
+	if (signal(SIGALRM, SIG_DFL) == SIG_ERR ||
+	    sigemptyset(&alarm_set) == -1 || sigaddset(&alarm_set, SIGALRM) == -1 ||
+	    sigprocmask(SIG_UNBLOCK, &alarm_set, NULL) == -1)
+		_exit(PTS_UNRESOLVED);
+	alarm(30);
+	do {
+		written = write(ready, &byte, 1);
+	} while (written == -1 && errno == EINTR);
+	if (written != 1 || close(ready) == -1)
+		_exit(PTS_UNRESOLVED);
 
 	do {
-		ret = sem_wait(sem);
+		result = sem_wait(sem);
+	} while (result == -1 && errno == EINTR);
+	if (result == -1 || sem_post(sem) == -1)
+		_exit(PTS_FAIL);
+
+	if (mode == CHILD_CLOSE && sem_close(sem) == -1)
+		_exit(PTS_FAIL);
+	if (mode == CHILD_EXEC) {
+		char *args[] = {program, "--after-exec", NULL};
+
+		execvp(program, args);
+		_exit(PTS_UNRESOLVED);
 	}
-	while (ret != 0 && errno == EINTR);
-
-	if (ret != 0) {
-		FAILED("Waiting for the semaphore failed");
-	}
-
-	/* spend some time... */
-	sched_yield();
-
-	sched_yield();
-
-	sched_yield();
-
-	/* Post the semaphore back */
-	ret = sem_post(sem);
-
-	if (ret != 0) {
-		FAILED("Failed to post the semaphore");
-	}
-
-	return sem;
+	_exit(0);
 }
 
-/* The main test function. */
-int test_main(int argc PTS_ATTRIBUTE_UNUSED, char **argv PTS_ATTRIBUTE_UNUSED)
+static int wait_ready(int fd)
 {
-	int ret, status;
-	pid_t p1, p2, p3, ctl;
+	struct pollfd descriptor = {fd, POLLIN, 0};
+	unsigned int seen = 0;
 
+	for (int i = 0; i < CHILD_COUNT; i++) {
+		unsigned char mode;
+
+		if (poll(&descriptor, 1, 5000) != 1 ||
+		    !(descriptor.revents & POLLIN) ||
+		    read(fd, &mode, 1) != 1 ||
+		    mode >= CHILD_COUNT || (seen & (1U << mode)))
+			return -1;
+		seen |= 1U << mode;
+	}
+	return 0;
+}
+
+static pid_t reap(pid_t child, int *status)
+{
+	pid_t result;
+
+	do {
+		result = waitpid(child, status, 0);
+	} while (result == -1 && errno == EINTR);
+	return result;
+}
+
+int test_main(int argc, char **argv)
+{
+	char name[16];
+	pid_t children[CHILD_COUNT] = {0};
+	int pipefd[2] = {-1, -1};
+	int result = PTS_UNRESOLVED;
+	int named = 1;
+	int length;
 	sem_t *sem;
 
-	/* Initialize output */
-	output_init();
-
-	/* Create the semaphore */
-	sem = sem_open(SEM_NAME, O_CREAT | O_EXCL, 0777, 0);
-
-	if ((sem == SEM_FAILED) && (errno == EEXIST)) {
-		sem_unlink(SEM_NAME);
-		sem = sem_open(SEM_NAME, O_CREAT | O_EXCL, 0777, 0);
-	}
-
+	if (argc == 2 && strcmp(argv[1], "--after-exec") == 0)
+		return EXEC_DONE;
+	if (argc < 1 || argv[0] == NULL || argv[0][0] == '\0')
+		return PTS_UNRESOLVED;
+	length = snprintf(name, sizeof(name), "/su22%08lx",
+			  (unsigned long)getpid() & 0xffffffffUL);
+	if (length < 0 || (size_t)length >= sizeof(name))
+		return PTS_UNRESOLVED;
+	sem = sem_open(name, O_CREAT | O_EXCL, (mode_t)0600, 0U);
 	if (sem == SEM_FAILED) {
-		UNRESOLVED(errno, "Failed to create the semaphore");
+		perror("sem_open");
+		return PTS_UNRESOLVED;
 	}
+	if (pipe(pipefd) == -1)
+		goto done;
 
-	/* fork 3 times */
-	p1 = fork();
-
-	if (p1 == -1) {
-		UNRESOLVED(errno, "Failed to fork");
-	}
-
-	if (p1 == 0) {		/* child */
-		sem = common();
-		ret = sem_close(sem);
-
-		if (ret != 0) {
-			FAILED("Failed to sem_close in child");
+	for (int i = 0; i < CHILD_COUNT; i++) {
+		children[i] = fork();
+		if (children[i] == -1)
+			goto done;
+		if (children[i] == 0) {
+			close(pipefd[0]);
+			run_child(i, name, pipefd[1], argv[0]);
 		}
+	}
+	close(pipefd[1]);
+	pipefd[1] = -1;
+	if (wait_ready(pipefd[0]) == -1) {
+		puts("Did not receive readiness from each semaphore holder");
+		goto done;
+	}
+	if (sem_unlink(name) == -1) {
+		perror("sem_unlink");
+		goto done;
+	}
+	named = 0;
+	if (sem_post(sem) == -1 || sem_close(sem) == -1)
+		goto done;
+	sem = SEM_FAILED;
 
-		exit(0);
+	result = PTS_PASS;
+	for (int i = 0; i < CHILD_COUNT; i++) {
+		int status;
+		int expected = i == CHILD_EXEC ? EXEC_DONE : 0;
+
+		if (reap(children[i], &status) != children[i]) {
+			result = PTS_UNRESOLVED;
+			continue;
+		}
+		children[i] = 0;
+		if (!WIFEXITED(status) || WEXITSTATUS(status) != expected) {
+			printf("Semaphore holder %d returned unexpected status %d\n",
+			       i, status);
+			result = PTS_FAIL;
+		}
 	}
 
-	p2 = fork();
-
-	if (p2 == -1) {
-		UNRESOLVED(errno, "Failed to fork");
+done:
+	for (int i = 0; i < CHILD_COUNT; i++) {
+		if (children[i] > 0) {
+			kill(children[i], SIGKILL);
+			reap(children[i], NULL);
+		}
 	}
-
-	if (p2 == 0) {		/* child */
-		sem = common();
-		_exit(0);
-	}
-
-	p3 = fork();
-
-	if (p3 == -1) {
-		UNRESOLVED(errno, "Failed to fork");
-	}
-
-	if (p3 == 0) {		/* child */
-		sem = common();
-		ret = execl("/bin/ls", "ls", NULL);
-		UNRESOLVED(errno, "Failed to exec");
-	}
-
-	/* Let all processes start and wait for the semaphore */
-	sleep(1);
-
-	/* Unlink */
-	ret = sem_unlink(SEM_NAME);
-
-	if (ret != 0) {
-		UNRESOLVED(errno, "Failed to unlink the semaphore");
-	}
-
-	/* Post the semaphore */
-	ret = sem_post(sem);
-
-	if (ret != 0) {
-		UNRESOLVED(errno, "Failed to post the semaphore");
-	}
-
-	/* and close it in this process */
-	ret = sem_close(sem);
-
-	if (ret != 0) {
-		UNRESOLVED(errno, "Failed to close the semaphore");
-	}
-
-	/* Wait all processes */
-	ctl = waitpid(p1, &status, 0);
-
-	if (ctl != p1) {
-		UNRESOLVED(errno, "Waitpid returned the wrong PID");
-	}
-
-	if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0)) {
-		FAILED("Child 'sem_close' exited abnormally");
-	}
-
-	ctl = waitpid(p2, &status, 0);
-
-	if (ctl != p2) {
-		UNRESOLVED(errno, "Waitpid returned the wrong PID");
-	}
-
-	if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0)) {
-		FAILED("Child '_exit' exited abnormally");
-	}
-
-	ctl = waitpid(p3, &status, 0);
-
-	if (ctl != p3) {
-		UNRESOLVED(errno, "Waitpid returned the wrong PID");
-	}
-
-	if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0)) {
-		FAILED("Child 'exec' exited abnormally");
-	}
-
-	/* Test passed */
-#if VERBOSE > 0
-	output("Test passed\n");
-
-#endif
-	PASSED;
+	if (pipefd[0] != -1)
+		close(pipefd[0]);
+	if (pipefd[1] != -1)
+		close(pipefd[1]);
+	if (named)
+		sem_unlink(name);
+	if (sem != SEM_FAILED)
+		sem_close(sem);
+	if (result == PTS_PASS)
+		puts("TEST PASSED");
+	return result;
 }
